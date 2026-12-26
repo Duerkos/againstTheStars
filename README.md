@@ -4,6 +4,8 @@ An incremental game about settling planets, about ten minutes at a time. Plain J
 
 Each **landing** is a small incremental game: assign colonists, draft blueprints and doctrines, take on directives, live through storms, and reach the stability a world asks for before strain fills. What you bring home feeds the **outer game**: the Ark, the Conservatory, the sector map and 20 depths, each adding a rule that stays for good.
 
+**Play it: https://duerkos.github.io/againstTheStars/**
+
 ## Play it locally
 
 ```
