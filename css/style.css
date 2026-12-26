@@ -24,7 +24,7 @@ button.on{background:var(--acc);color:var(--bg);border-color:var(--acc)}
 .thinbar{height:6px;margin-top:5px}
 .dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--acc);margin-left:7px;vertical-align:2px}.on .dot{background:var(--bg)}
 .tabs{display:flex;gap:6px;flex-wrap:wrap}
-.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:8px;margin-top:8px}.grid.three{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(205px,1fr));gap:8px;margin-top:8px}.grid.three{grid-template-columns:repeat(auto-fill,minmax(200px,1fr))}
 .opt{display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;position:relative;width:100%;margin-top:7px;padding:9px 11px}.grid .opt,.pick .opt{margin:0}.opt b,.opt small{display:block}.opt b .chip{margin:0}.opt.got{border-color:var(--acc);opacity:1;box-shadow:inset 0 0 0 1px var(--acc)}.opt.shut,button.opt.shut{opacity:.6}div.opt{border:1px solid var(--line);border-radius:5px}
 .opt em{position:absolute;right:11px;top:9px;font-style:normal;color:var(--acc);font-size:14px}.r3{border-color:var(--acc)}
 .bt{display:flex;justify-content:space-between;gap:8px}.bt i{font-style:normal;font-family:PlexMono,monospace}
