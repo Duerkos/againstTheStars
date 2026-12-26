@@ -1,12 +1,12 @@
 // Everything that outlives a landing: the sector map, the Ark, essences, shards.
 import { ARK, GARDEN, MASTERY, SHARDS, TRIALS, BIOMES, TRAITS, SYSTEMS, MILESTONES, CARGO, SPECIES, DEPTHS_PER_SECTOR, MAX_DEPTH } from './data.js';
-import { newRun, rnd, goal, SCALE } from './engine.js';
+import { newRun, rnd, progress, SCALE } from './engine.js';
 
 export const MAX_LV = 18;
 export const xpFor = lv => Math.round(15 * lv ** 1.55);
 export const levelOf = m => { let lv = 1, x = m.xp; while (lv < MAX_LV && x >= xpFor(lv)) { x -= xpFor(lv); lv++; } return { lv, into: x, need: xpFor(lv) }; };
 export const systems = lv => Object.keys(SYSTEMS).filter(k => +k <= lv).map(k => SYSTEMS[k][0]);
-export const rewardMul = depth => 1.62 ** depth;
+export const rewardMul = depth => 1.4 ** depth;
 
 const A = ['Vel', 'Or', 'Kas', 'Thal', 'Min', 'Qua', 'Ser', 'Ub', 'Ny', 'Pel', 'Dra', 'Ish', 'Cor', 'Lum', 'Har', 'Eo'], B = ['ara', 'ion', 'eth', 'uma', 'ix', 'ovar', 'une', 'ast', 'iri', 'ond', 'essa', 'ule'];
 
@@ -22,7 +22,7 @@ export function newSector(n, seed) {
       if (early && x < 2) bag = bag.filter(b => b !== biome);
       let name; do name = A[Math.floor(rnd(s) * A.length)] + B[Math.floor(rnd(s) * B.length)]; while (names.has(name)); names.add(name);
       const pool = Object.keys(TRAITS), traits = [], cnt = n === 1 && x === 0 ? 0 : x === 5 ? 3 : 1 + (rnd(s) < 0.25 + 0.12 * x ? 1 : 0);
-      while (traits.length < cnt) { const t = pool.splice(Math.floor(rnd(s) * pool.length), 1)[0]; if ((t === 'springs' || t === 'quiet' || t === 'veins') && x === 5) continue; traits.push(t); }
+      while (traits.length < cnt) { const t = pool.splice(Math.floor(rnd(s) * pool.length), 1)[0]; if ((t === 'springs' || t === 'quiet' || t === 'veins' || t === 'trade') && x === 5) continue; traits.push(t); }
       nodes.push({ id: nodes.length, x, y: (i + 0.5) / c + (rnd(s) - 0.5) * 0.12, dx: (rnd(s) - 0.5) * 0.35, name, biome, traits, seed: Math.floor(rnd(s) * 1e9), won: null, charter: null, tries: 0, gate: x === 5 });
     }
   });
@@ -37,9 +37,9 @@ export function newSector(n, seed) {
 }
 
 export function newMeta(seed = (Math.random() * 2 ** 31) | 0) {
-  return { v: 2, seed, rng: seed, xp: 0, echo: 0, ess: { verdant: 0, dune: 0, glacial: 0, volcanic: 0, tidal: 0, hollow: 0 }, shards: 0,
+  return { v: 3, seed, rng: seed, xp: 0, echo: 0, ess: { verdant: 0, dune: 0, glacial: 0, volcanic: 0, tidal: 0, hollow: 0 }, shards: 0,
     ark: {}, garden: [], mastery: {}, shard: {}, trials: {}, miles: [], maxDepth: 0, finished: false,
-    sector: newSector(1, seed), stats: { runs: 0, wins: 0, time: 0, best: null, jumps: 0 }, last: null, seenLv: 1 };
+    sector: newSector(1, seed), stats: { runs: 0, wins: 0, time: 0, top: 0, jumps: 0 }, last: null, seenLv: 1 };
 }
 export const neighbours = (m, id) => m.sector.links.filter(l => l.includes(id)).map(l => m.sector.nodes[l[0] === id ? l[1] : l[0]]);
 export const sectorCap = m => Math.min(MAX_DEPTH, m.sector.n * DEPTHS_PER_SECTOR);
@@ -73,34 +73,36 @@ export function strength(m, depth) {
   return p.all * Math.sqrt(p.jobs * p.mach) * Math.cbrt(p.food * p.ore * p.alloy) / SCALE ** depth;
 }
 export const cargoSlots = m => (levelOf(m).lv >= 2 ? 1 : 0) + (m.ark.cargo || 0);
-export const cargoOpen = m => { const sys = systems(levelOf(m).lv), need = { prism: 'power', archive: 'research', luxuries: 'comfort', relic: 'survey' }; return Object.keys(CARGO).filter(c => !need[c] || sys.includes(need[c])); };
+export const cargoOpen = m => { const sys = systems(levelOf(m).lv), need = { prism: 'power', archive: 'research', luxuries: 'comfort' }; return Object.keys(CARGO).filter(c => !need[c] || sys.includes(need[c])); };
 export const speciesOpen = m => Object.keys(SPECIES).filter(k => k === 'terran' || m.ark['s_' + k]);
 
-export function launch(m, id, { species = 'terran', cargo = [], depth = 0, trial = null } = {}) {
-  const n = m.sector.nodes[id], lv = levelOf(m).lv, a = m.ark, sh = m.shard;
-  n.tries++;
-  return newRun({ seed: (Math.random() * 2 ** 31) | 0, name: n.name, node: id, biome: n.biome, traits: n.traits, species, cargo: cargo.slice(0, cargoSlots(m)), trial,
-    depth: n.gate ? sectorCap(m) : depth, lv, sys: systems(lv), metaFx: metaFx(m), start: a.hold ? { ore: 12 * a.hold, food: 15 * a.hold } : null,
-    extraBp: sh.ancestral || 0, extraPerk: sh.creed || 0, rare: sh.rare || 0,
-    flags: { foremen: !!a.foremen, steward: !!a.steward, crafter: !!a.crafter, thesis: a.thesis || 0, statute: !!sh.statute, waystation: neighbours(m, id).some(o => o.charter === 'waystation') } });
+export function launch(m, id, opts) { m.sector.nodes[id].tries++; return preview(m, id, opts); }
+export function preview(m, id, { species = 'terran', cargo = [], depth = 0, trial = null } = {}) {
+  const n = m.sector.nodes[id], lv = levelOf(m).lv, sh = m.shard;
+  // the same hand comes back until the landing is actually played
+  return newRun({ seed: n.seed ^ Math.imul(n.tries + 1, 0x9E3779B1), node: n, species, cargo: cargo.slice(0, cargoSlots(m)), trial, depth: n.gate ? sectorCap(m) : depth, lv, sys: systems(lv), metaFx: metaFx(m),
+    rare: sh.rare || 0, statute: !!sh.statute, waystation: neighbours(m, id).some(o => o.charter === 'waystation'), plan: m.plan });
 }
+export const cancel = (m, r) => { keepPlan(m, r); m.sector.nodes[r.node].tries--; };
+// remember how the player likes to share things out
+export function keepPlan(m, r) { const p = (m.plan ??= { jw: {}, bw: {}, path: [] }); Object.assign(p.jw, r.jw); Object.assign(p.bw, r.bw); r.path.forEach((x, i) => (p.path[i] = x)); }
 
 // ---------- what a landing pays
 export const echoMul = m => 1 + SHARDS.chorus.fx.echo * (m.shard.chorus || 0);
 export const danger = n => 1 + n.traits.reduce((a, t) => a + TRAITS[t].w, 0) + (n.gate ? 0.5 : 0);
+export const gradeMul = g => 1 + 0.3 * Math.max(0, g - 1);
 export function rewards(m, r) {
-  const n = m.sector.nodes[r.node], part = r.won ? 1 : 0.4 * Math.min(1, r.stab / goal(r));
-  const swift = r.won && r.t < 600 ? 0.25 : 0, mul = rewardMul(r.depth) * danger(n) * (1 + swift) * echoMul(m);
-  return { echo: Math.round(12 * mul * part), ess: Math.round(4 * (1 + r.depth * 0.55) ** 1.25 * danger(n) * part * (1 + swift) * (r.won && n.won == null ? 1.5 : 1)), xp: Math.round(30 * (1 + 0.3 * r.depth) * (r.won ? 1 : 0.35 + 0.25 * Math.min(1, r.stab / goal(r)))), swift };
+  const n = m.sector.nodes[r.node], done = r.won ? 1 : progress(r), stay = Math.min(1, r.t / 60), part = r.won ? gradeMul(r.grade) : 0.5 * done * stay, mul = rewardMul(r.depth) * danger(n) * echoMul(m);
+  return { echo: Math.round(7 * mul * part), ess: Math.max(stay < 1 ? 0 : 1, Math.round(2.4 * (1 + r.depth * 0.5) ** 1.2 * danger(n) * part * (r.won && n.won == null ? 1.6 : 1))), xp: Math.round(16 * (1 + 0.25 * r.depth) * (r.won ? 1 : (0.3 + 0.4 * done) * stay)) };
 }
 export function finish(m, r, charter) {
-  const n = m.sector.nodes[r.node], w = rewards(m, r), before = levelOf(m).lv;
+  const n = m.sector.nodes[r.node], w = rewards(m, r), before = levelOf(m).lv; keepPlan(m, r);
   m.echo += w.echo; m.ess[r.biome] += w.ess; m.xp += w.xp; m.stats.runs++; m.stats.time += r.t;
   if (r.won) {
-    m.stats.wins++; n.won = Math.max(n.won ?? 0, r.depth); if (charter) n.charter = charter;
+    m.stats.wins++; n.won = Math.max(n.won ?? 0, r.depth); n.grade = Math.max(n.grade || 0, r.grade); if (charter) n.charter = charter;
     if (r.depth >= m.maxDepth) m.maxDepth = Math.min(MAX_DEPTH, r.depth + 1);
     if (r.trial) m.trials[r.trial] = 1;
-    if (!m.stats.best || r.t < m.stats.best) m.stats.best = r.t;
+    m.stats.top = Math.max(m.stats.top || 0, r.grade);
     if (n.gate && r.depth >= MAX_DEPTH) m.finished = true;
   }
   const fresh = checkMiles(m, r);
@@ -113,7 +115,7 @@ export function income(m) { // per minute
   const lanes = 1 + 0.2 * (m.ark.lanes || 0), e = { echo: 0, ess: {} };
   for (const n of settled(m)) {
     const nb = neighbours(m, n.id).filter(o => o.won != null).length, k = lanes * (1 + 0.15 * nb) * (n.charter === 'trade' ? 3 : 1);
-    e.echo += 12 * rewardMul(n.won) * 0.006 * k * echoMul(m); e.ess[n.biome] = (e.ess[n.biome] || 0) + 4 * (1 + n.won * 0.55) ** 1.25 * 0.006 * k;
+    e.echo += 7 * rewardMul(n.won) * 0.006 * k * echoMul(m); e.ess[n.biome] = (e.ess[n.biome] || 0) + 2.4 * (1 + n.won * 0.5) ** 1.2 * 0.006 * k;
   }
   return e;
 }
@@ -135,4 +137,15 @@ export function jump(m) {
   if (!gateWon(m)) return false;
   m.shards += jumpShards(m); m.stats.jumps++;
   m.sector = newSector(m.sector.n + 1, (Math.random() * 2 ** 31) | 0); checkMiles(m, null); return true;
+}
+
+// ---------- saves from the first version (ten-minute landings) keep their progress; Ark spending is refunded
+export function upgradeSave(old) {
+  const m = newMeta(old.seed || 1), OLD = { crews: [10, 1.5], hold: [10, 1.9], berths: [14, 2.4], second: [10, 3.2], tools: [16, 1.8], almanac: [22, 2.2], envoys: [30, 2.4], clock: [400, 50], cargo: [40, 10], foremen: [60, 1], steward: [90, 1], lanes: [60, 1.8], crafter: [160, 1], library: [200, 25], thesis: [500, 30], s_ferrin: [25, 1], s_basalt: [80, 1], s_mycel: [250, 1], s_lumen: [700, 1] };
+  m.xp = old.xp || 0; m.echo = old.echo || 0; Object.assign(m.ess, old.ess); m.shards = old.shards || 0; m.mastery = old.mastery || {}; m.garden = (old.garden || []).filter(g => GARDEN[g]); m.maxDepth = old.maxDepth || 0;
+  for (const id in old.ark || {}) if (OLD[id]) for (let i = 0; i < old.ark[id]; i++) m.echo += Math.ceil(OLD[id][0] * OLD[id][1] ** i);
+  for (const id in old.shard || {}) if (SHARDS[id]) m.shard[id] = Math.min(old.shard[id], SHARDS[id].max);
+  m.miles = (old.miles || []).filter(k => MILESTONES[k]); m.sector = old.sector; m.sector.nodes.forEach(n => { n.traits = n.traits.map(t => ({ long: 'violent', beacon: 'trade' })[t] || t).filter(t => TRAITS[t]); });
+  Object.assign(m.stats, { runs: old.stats?.runs || 0, wins: old.stats?.wins || 0, time: old.stats?.time || 0, jumps: old.stats?.jumps || 0 });
+  return m;
 }

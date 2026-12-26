@@ -1,7 +1,8 @@
 // The screens between landings: sector map, Ark, Conservatory, shards, records.
 import { BIOMES, TRAITS, SPECIES, CARGO, DEPTHS, TRIALS, ARK, GARDEN, MASTERY, ESSENCES, SHARDS, CHARTERS, MILESTONES, SYSTEMS, BUILDINGS, PERKS, RES, MAX_DEPTH } from './data.js';
 import * as M from './meta.js';
-import { goal, GOAL } from './engine.js';
+import { needOf } from './engine.js';
+import { ROMAN, demandText, seen as openFx, timeline } from './landing.js';
 import { num, time, fxHtml, ico, chips, esc } from './view.js';
 
 const btn = (a, label, on = true, cls = '', extra = '') => `<button data-a="${a}" class="${cls}" ${on ? '' : 'aria-disabled="true"'} ${extra}>${label}</button>`;
@@ -19,19 +20,19 @@ function map(m, sel) {
 function panel(m, ui) {
   const n = m.sector.nodes[ui.node]; if (!n) return `<div class="panel plan"><h2>Choose a world</h2><p>Pick a planet on the map to see what it offers and what it will do to you.</p></div>`;
   const B = BIOMES[n.biome], ok = M.reachable(m, n), lim = n.gate ? M.sectorCap(m) : M.depthLimit(m), depth = n.gate ? lim : Math.min(ui.depth, lim), lv = M.levelOf(m).lv, sys = M.systems(lv), slots = M.cargoSlots(m), sp = M.speciesOpen(m);
-  const fake = { won: true, t: 999, stab: 99, depth, node: n.id, biome: n.biome, trial: null }, w = M.rewards(m, fake), need = GOAL + DEPTHS.slice(1, depth + 1).reduce((a, d) => a + (d.goal || 0), 0);
-  const seen = fx => Object.fromEntries(Object.entries(fx).filter(([k]) => !(k === 'crystal' || k === 'energy' || k === 'euse') || sys.includes('power')).filter(([k]) => k !== 'insight' || sys.includes('research')).filter(([k]) => (k !== 'survey' && k !== 'relicStart') || sys.includes('survey')).filter(([k]) => k !== 'hostile' || sys.includes('hostility')).filter(([k]) => k !== 'comfort' || sys.includes('comfort')));
+  const cargo = ui.cargo.filter(c => CARGO[c]).slice(0, slots), peek = M.preview(m, n.id, { species: ui.species, cargo, depth, trial: sys.includes('trials') ? ui.trial : null }), w = M.rewards(m, { won: true, grade: 1, t: 150, depth, node: n.id }), seen = fx => openFx(peek, fx);
   return `<div class="panel plan" data-k="plan${n.id}" style="--w:${B.pal.acc}"><h2>${n.name}</h2><p class="lead">${n.gate ? 'The gate out of this sector. ' : ''}${B.name}. ${B.blurb}</p>
-  <div class="list"><div><b>Climate</b> ${fxHtml(seen(B.fx))}</div><div><b>${B.storm.name}</b> ${fxHtml(seen(B.storm.fx))} <span class="mut">at full severity${B.storm.quake ? ', may destroy buildings' : ''}</span></div>${sys.includes('power') ? `<div><b>Power</b> <span class="mut">solar ${B.solar}x, wind ${B.wind}x, geothermal ${+(B.geo + n.traits.reduce((a, t) => a + (TRAITS[t].geo || 0), 0)).toFixed(1)}x</span></div>` : ''}${n.traits.map(t => `<div><b>${TRAITS[t].name}</b> ${fxHtml(seen(TRAITS[t].fx))}</div>`).join('')}<div><b>Once settled</b> ${fxHtml(scaleFx(B.legacy, 1 + 0.15 * depth))} <span class="mut">on every landing in this sector</span></div></div>
-  ${n.won != null ? `<p class="up">Settled at depth ${n.won}, charter: ${CHARTERS[n.charter || 'industry'].name.toLowerCase()}. ${depth > n.won ? 'Settling it deeper raises what it gives.' : 'Go deeper to raise what it gives.'}</p>` : ''}
+  <div class="list"><div><b>Climate</b> ${fxHtml(seen(B.fx))}</div><div><b>${B.storm.name}</b> ${fxHtml(seen(B.storm.fx))} <span class="mut">at full force</span></div>${sys.includes('power') ? `<div><b>Power</b> <span class="mut">solar ${B.solar}x, wind ${B.wind}x, geothermal ${+(B.geo + n.traits.reduce((a, t) => a + (TRAITS[t].geo || 0), 0)).toFixed(1)}x</span></div>` : ''}${n.traits.map(t => `<div><b>${TRAITS[t].name}</b> ${fxHtml(seen(TRAITS[t].fx))}</div>`).join('')}<div><b>Once settled</b> ${fxHtml(scaleFx(B.legacy, 1 + 0.15 * depth))} <span class="mut">on every landing in this sector</span></div></div>
+  ${n.won != null ? `<p class="up">Settled at depth ${n.won}, grade ${ROMAN[n.grade || 1]}, charter: ${CHARTERS[n.charter || 'industry'].name.toLowerCase()}. ${depth > n.won ? 'Settling it deeper raises what it gives.' : 'Go deeper to raise what it gives.'}</p>` : ''}
   ${!ok ? `<p class="warn">${n.gate ? `The gate opens with ${M.gateNeed(m)} settled worlds (${M.settled(m).length} now) and depth ${M.sectorCap(m)} unlocked (${m.maxDepth} now).` : 'Too far. Settle a world linked to it first.'}</p>` : `
   <div class="field"><span>Depth <b>${depth}</b></span>${n.gate ? '<span class="mut">fixed for a gate</span>' : `${btn('depth:-1', '−', depth > 0, 'sq', 'aria-label="Shallower"')}${btn('depth:1', '+', depth < lim, 'sq', 'aria-label="Deeper"')}<span class="mut">${depth < lim ? `up to ${lim}` : lim >= M.sectorCap(m) ? 'deepest in this sector' : 'win here to unlock the next'}</span>`}</div>
-  <p class="odds">${((x) => x >= 0.6 ? '<b class="up">Comfortable.</b> The Ark is ahead of this depth.' : x >= 0.25 ? '<b>A fair fight.</b> Good choices should carry it.' : x >= 0.1 ? '<b class="dn">Hard.</b> The Ark is behind; bring a plan.' : '<b class="dn">Reckless.</b> Grow the Ark first, or enjoy the view.')(M.strength(m, depth))}</p>
+  <h3>It asks you to</h3><ul class="asks">${peek.demands.map(x => `<li>${demandText(x.id, needOf(peek, x))}</li>`).join('')}</ul>${timeline(peek.storms, B.storm.name)}
+  <p class="odds">${((x) => x >= 1.3 ? '<b class="up">Comfortable.</b> The Ark is ahead of this depth.' : x >= 0.6 ? '<b>A fair fight.</b> A good plan should carry it.' : x >= 0.3 ? '<b class="dn">Hard.</b> The Ark is behind; only a very good plan gets through.' : '<b class="dn">Reckless.</b> Grow the Ark first, or enjoy the view.')(M.strength(m, depth))}</p>
   ${depth ? `<details class="rules" data-k="rules"><summary>${DEPTHS[depth].name}: ${DEPTHS[depth].text}${depth > 1 ? `, and ${depth - 1} earlier rule${depth > 2 ? 's' : ''}` : ''}</summary>${DEPTHS.slice(1, depth + 1).map((d, i) => `<div>${i + 1}. ${d.text}</div>`).join('')}</details>` : ''}
   ${sp.length > 1 ? `<h3>Who goes</h3><div class="pick">${sp.map(k => btn('species:' + k, `<b>${SPECIES[k].name}</b><small>${fxHtml(seen(SPECIES[k].fx))}${SPECIES[k].drain ? ` <span class="dn">+${SPECIES[k].drain} energy use each</span>` : ''}</small>`, true, 'opt' + (ui.species === k ? ' got' : ''))).join('')}</div>` : ''}
   ${slots ? `<h3>Cargo <span>${ui.cargo.length} / ${slots}</span></h3><div class="pick two">${M.cargoOpen(m).map(k => btn('cargo:' + k, `<b>${CARGO[k].name}</b><small>${CARGO[k].give ? chips(CARGO[k].give) : fxHtml(CARGO[k].fx)}</small>`, true, 'opt' + (ui.cargo.includes(k) ? ' got' : ''))).join('')}</div>` : ''}
   ${sys.includes('trials') ? `<h3>Trial <span>optional</span></h3><div class="pick two">${Object.keys(TRIALS).map(k => btn('trial:' + k, `<b>${TRIALS[k].name}</b><small>${TRIALS[k].text}</small><small>${m.trials[k] ? '<span class="mut">done</span>' : 'For good: ' + fxHtml(TRIALS[k].reward)}</small>`, true, 'opt' + (ui.trial === k ? ' got' : ''))).join('')}</div>` : ''}
-  <div class="pays"><span>Reach ${need} stability for</span> ${chips({ echo: w.echo })} ${essChip(n.biome, w.ess)} <span class="mut">${w.xp} renown</span></div>${btn('land', `Land on ${n.name}`, true, 'big go')}`}</div>`;
+  <div class="pays"><span>Settling it pays</span> ${chips({ echo: w.echo })} ${essChip(n.biome, w.ess)} <span class="mut">${w.xp} renown, more for higher grades</span></div>${btn('land', `Plan a landing on ${n.name}`, true, 'big go')}`}</div>`;
 }
 
 function ark(m) {
@@ -52,13 +53,14 @@ function shards(m) {
 let ui_jump = false;
 function records(m) {
   const L = M.levelOf(m), nextSys = Object.keys(SYSTEMS).find(k => +k > L.lv);
-  return `<h2>Records</h2><div class="stats"><div><b>${m.stats.runs}</b> landings</div><div><b>${m.stats.wins}</b> settled</div><div><b>${m.stats.best ? time(m.stats.best) : 'none'}</b> fastest</div><div><b>${time(m.stats.time)}</b> on planets</div><div><b>${m.maxDepth}</b> deepest open, of ${MAX_DEPTH}</div></div>
+  return `<h2>Records</h2><div class="stats"><div><b>${m.stats.runs}</b> landings</div><div><b>${m.stats.wins}</b> settled</div><div><b>${ROMAN[m.stats.top || 0] || 'none'}</b> best grade</div><div><b>${time(m.stats.time)}</b> on planets</div><div><b>${m.maxDepth}</b> deepest open, of ${MAX_DEPTH}</div></div>
   <h3>Renown ${L.lv}</h3><p class="mut">${nextSys ? `Next system at renown ${nextSys}: ${SYSTEMS[nextSys][1].toLowerCase()}.` : 'All systems are open.'}</p>
   <h3>Milestones <span>+2% all production each</span></h3><div class="grid three">${Object.keys(MILESTONES).map(k => `<div class="opt${m.miles.includes(k) ? ' got' : ' shut'}"><b>${MILESTONES[k].name}</b><small>${MILESTONES[k].text}</small></div>`).join('')}</div>`;
 }
-export const HELP = `<p><b>The goal.</b> Reach the stability a world asks for before strain fills. Strain always rises, faster every season. Every point of stability pushes it back a little.</p>
-<p><b>Where stability comes from.</b> Directives (1 each), morale above what people expect, stability buildings, surveyed sites, and growing from camp to town and beyond.</p>
-<p><b>Drafts.</b> You start with a few basic buildings. Everything else comes from blueprint drafts at the marks on the stability bar, so no two colonies can build the same things. A new season also brings a doctrine.</p>
+export const HELP = `<p><b>Plan, then run.</b> Before a landing there is no clock. Read what the world asks for, pick blueprints and a doctrine, and decide how workers and buildings are split. Then press Run and watch it grow.</p>
+<p><b>Threat.</b> It fills in about two and a half minutes and ends the landing. Storms, hunger and low morale speed it up. High morale slows it, and every demand you meet pushes it back.</p>
+<p><b>During the run.</b> The colony builds and grows by itself, following your plan. You can shift the split, build something out of turn, and use commands like Rally when they are ready.</p>
+<p><b>Grades.</b> Once every demand is met the world is yours. Keep going and make two, four or eight times as much for a higher grade and a bigger reward.</p>
 <p><b>Bonuses.</b> Bonuses of the same kind add up. Different kinds (buildings, doctrines, technology, the Ark) multiply each other, so spread them out.</p>
 <p><b>Losing.</b> A lost colony still pays echoes, essence and renown, just less.</p>`;
 
@@ -73,19 +75,19 @@ export function homeHtml(m, ui) {
 }
 
 export function summaryHtml(m, r, ui) {
-  const w = M.rewards(m, r), n = m.sector.nodes[r.node], G = goal(r), lvl = M.levelOf({ ...m, xp: m.xp + w.xp }).lv, old = M.levelOf(m).lv, H = r.hist, X = i => i / Math.max(1, H.length - 1) * 600, line = (k, max) => H.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${(150 - Math.min(1, p[k] / max) * 140).toFixed(1)}`).join('');
+  const w = M.rewards(m, r), n = m.sector.nodes[r.node], lvl = M.levelOf({ ...m, xp: m.xp + w.xp }).lv, old = M.levelOf(m).lv, H = r.hist, X = i => i / Math.max(1, H.length - 1) * 600, line = (k, max) => H.map((p, i) => `${i ? 'L' : 'M'}${X(i).toFixed(1)} ${(150 - Math.min(1, (k ? Math.log2(1 + p[k]) : p[k]) / max) * 140).toFixed(1)}`).join('');
   const fresh = []; for (let l = old + 1; l <= lvl; l++) { if (SYSTEMS[l]) fresh.push(`<div class="opt got"><b>New: ${SYSTEMS[l][1]}</b><small>${SYSTEMS[l][2]}</small></div>`); const b = Object.values(BUILDINGS).filter(x => x.lv === l).map(x => x.name), p = Object.values(PERKS).filter(x => (x.lv || 1) === l).map(x => x.name), a = Object.values(ARK).filter(x => x.lv === l).map(x => x.name); if (b.length || p.length || a.length) fresh.push(`<div class="opt"><b>Renown ${l}</b><small>${[b.length && 'Buildings: ' + b.join(', '), p.length && 'Doctrines: ' + p.join(', '), a.length && 'Ark: ' + a.join(', ')].filter(Boolean).join('. ')}</small></div>`); }
-  return `<div class="summary"><h1>${r.won ? `${esc(r.name)} is stable` : r.fled ? `You left ${esc(r.name)}` : `${esc(r.name)} was lost`}</h1><p class="lead">${r.won ? `It took ${time(r.t)}${w.swift ? ', under ten minutes: +25% rewards' : ''}. The colony will run itself from here.` : `You held on for ${time(r.t)} and reached ${r.stab.toFixed(1)} of ${G} stability. What you learned still counts.`}</p>
-  <svg class="chart" viewBox="0 0 640 178" role="img" aria-label="Stability and strain during the landing"><line x1="0" y1="10" x2="600" y2="10" class="ax"/><line x1="0" y1="150" x2="600" y2="150" class="ax"/><path d="${line(0, G)}" class="ls"/><path d="${line(1, 14)}" class="lt"/><text x="2" y="24">needed</text><text x="0" y="170">landing</text><text x="600" y="170" text-anchor="end">${time(r.t)}</text></svg><p class="key"><span class="ks">Stability</span> <span class="kt">Strain</span></p>
+  return `<div class="summary"><h1>${r.won ? `${esc(r.name)} is settled` : r.fled ? `You left ${esc(r.name)}` : `${esc(r.name)} was lost`}</h1><p class="lead">${r.won ? `Grade ${ROMAN[r.grade]}, after ${time(r.t)}, with ${r.pop} colonists and ${r.builds} buildings. The colony will run itself from here.` : `You held on for ${time(r.t)}. What you learned still counts.`}</p>
+  <svg class="chart" viewBox="0 0 640 178" role="img" aria-label="Threat and the furthest demand during the landing">${r.storms.map(([a, b]) => `<rect class="sw" x="${Math.min(1, a / r.t) * 600}" y="10" width="${Math.max(0, Math.min(1, b / r.t) - Math.min(1, a / r.t)) * 600}" height="140"/>`).join('')}<line x1="0" y1="10" x2="600" y2="10" class="ax"/><line x1="0" y1="150" x2="600" y2="150" class="ax"/><path d="${line(1, 1)}" class="ls"/><path d="${line(0, 100)}" class="lt"/><text x="0" y="170">landing</text><text x="600" y="170" text-anchor="end">${time(r.t)}</text></svg><p class="key"><span class="ks">Slowest demand</span> <span class="kt">Threat</span> <span class="mut">Shaded: storms</span></p>
+  <ul class="asks">${r.demands.map(x => { const k = x.got / needOf(r, x); return `<li class="${k >= 1 ? '' : 'dn'}">${demandText(x.id, needOf(r, x))} <b>${k >= 2 ? num(k) + 'x' : Math.floor(k * 100) + '%'}</b></li>`; }).join('')}</ul>
   <div class="pays"><span>You bring home</span> ${chips({ echo: w.echo })} ${essChip(r.biome, w.ess)} <span class="mut">${w.xp} renown</span></div>
   ${fresh.length ? `<div class="grid">${fresh.join('')}</div>` : ''}
   ${r.won ? `<h3>Give the colony a charter</h3><div class="grid three">${Object.keys(CHARTERS).map(k => btn('charter:' + k, `<b>${CHARTERS[k].name}</b><small>${CHARTERS[k].text}${k === 'industry' ? `: ${fxHtml(scaleFx(BIOMES[r.biome].legacy, 2 * (1 + 0.15 * Math.max(n.won ?? 0, r.depth))))}` : ''}</small>`, true, 'opt' + (ui.charter === k ? ' got' : ''))).join('')}</div>` : ''}
-  ${btn('home', 'Return to the Ark', true, 'big go')}</div>`;
+  ${btn('home', 'Return to the map', true, 'big go')}${btn('again', r.won ? 'Plan another landing here' : 'Try again with a new plan', true, 'again')}</div>`;
 }
 export function menuHtml(m, ui, inRun) {
   return `<div class="shade" data-a="menu"></div><div class="modal" role="dialog" aria-label="Menu"><div class="ch"><h2>Menu</h2>${btn('menu', 'Close')}</div>
   ${inRun ? `<div class="rowb">${btn('leave', ui.leaveAsk ? 'Really abandon this colony?' : 'Abandon this colony', true, ui.leaveAsk ? 'warnb' : '')}</div>` : ''}
-  <div class="rowb">${btn('set:pauseEvents', `Pause when something needs a decision: ${ui.set.pauseEvents ? 'yes' : 'no'}`)}</div>
   <details data-k="help" ${m.stats.runs ? '' : 'open'}><summary>How it works</summary>${HELP}</details>
   <details data-k="save"><summary>Save data</summary><p class="mut">The game saves in this browser by itself. Copy the text below to keep a backup or move to another device.</p><textarea id="save" rows="3" spellcheck="false" aria-label="Save text"></textarea><div class="rowb">${btn('export', 'Copy my save')}${btn('import', 'Load this text')}${btn('wipe', ui.wipeAsk ? 'Erase everything?' : 'Start over', true, ui.wipeAsk ? 'warnb' : '')}</div></details></div>`;
 }

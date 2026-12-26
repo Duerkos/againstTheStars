@@ -1,95 +1,115 @@
-// The screen you see while a colony is running.
-import { RES, JOBS, CRAFTS, BUILDINGS, EPOCHS, TECHS, EDICTS, BIOMES, TRAITS, SPECIES, PERKS, EVENTS, SITES, DIRECTIVES, BONUSES, DEPTHS, TRIALS } from './data.js';
+// The two screens of a landing: the plan (no clock) and the run (two or three minutes).
+import { RES, JOBS, BUILDINGS, EPOCHS, TECHS, EDICTS, COMMANDS, BIOMES, TRAITS, SPECIES, PERKS, EVENTS, DEMANDS, DEPTHS, TRIALS, CARGO } from './data.js';
 import * as E from './engine.js';
 import { num, time, sign, fxHtml, ico, chips, esc } from './view.js';
 
 const btn = (a, label, on = true, cls = '', extra = '') => `<button data-a="${a}" class="${cls}" ${on ? '' : 'aria-disabled="true"'} ${extra}>${label}</button>`;
-const wait = (s, c) => { let w = 0; for (const r in c) { const miss = c[r] - s.res[r]; if (miss > 0) { if (c[r] > s.d.cap[r]) return 'needs storage'; const f = s.flow?.[r] || 0; w = Math.max(w, f > 0 ? miss / f : Infinity); } } return w === 0 ? '' : w === Infinity ? '' : time(w); };
+export const ROMAN = ['', 'I', 'II', 'III', 'IV', 'V', 'VI'];
+const SPAN = 180; // seconds shown on the timeline
+export const seen = (s, fx) => Object.fromEntries(Object.entries(fx).filter(([k]) => E.fxOpen(s, k)));
 
-export function outHtml(s, o) {
-  const p = [];
-  if (o.cost) p.push(`<span class="pay">Pay ${chips(E.scaled(s, o.cost), s.res)}</span>`);
-  if (o.give) p.push(`<span>Get ${chips(E.scaled(s, o.give))}</span>`);
-  if (o.stab) p.push(`<span class="up">+${o.stab} stability</span>`);
-  if (o.strain) p.push(`<span class="${o.strain > 0 ? 'dn' : 'up'}">${o.strain > 0 ? '+' : '−'}${Math.abs(o.strain)} strain</span>`);
-  if (o.pop) p.push(`<span class="${o.pop > 0 ? 'up' : 'dn'}">${o.pop > 0 ? '+' : '−'}${Math.abs(o.pop)} colonist${Math.abs(o.pop) > 1 ? 's' : ''}</span>`);
-  if (o.draft) p.push(`<span class="up">${o.draft === 'bp' ? 'blueprint' : 'doctrine'} draft</span>`);
-  if (o.lose) p.push('<span class="dn">lose a building</span>');
-  if (o.perm) p.push(fxHtml(o.perm.fx));
-  if (o.buff) p.push(`${fxHtml(o.buff.fx)} <span class="mut">for ${o.buff.dur}s</span>`);
-  if (o.odds) p.push(`<span>${Math.round(o.odds.p * 100)}%: ${outHtml(s, o.odds.win)}</span><span>else: ${outHtml(s, o.odds.lose)}</span>`);
-  return p.join(' ') || '<span class="mut">nothing happens</span>';
+const aTown = i => { const n = EPOCHS[i].name.toLowerCase(); return (n[0] === 'a' ? 'an ' : 'a ') + n; };
+export function demandText(id, need) {
+  const D = DEMANDS[id];
+  if (D.res) return `Make ${num(need)} ${RES[D.res].name.toLowerCase()}`;
+  if (id === 'epoch') return `Grow into ${aTown(need)}`;
+  return { pop: `Grow to ${Math.ceil(need)} colonists`, morale: `Keep morale at ${D.at} for ${Math.ceil(need)} seconds`, build: `Raise ${Math.ceil(need)} buildings` }[id];
 }
+export const perkText = p => (PERKS[p].text ? `<span class="up">${PERKS[p].text}</span>` : fxHtml(PERKS[p].fx));
 export function buildingText(s, id) {
   const b = BUILDINGS[id], d = s.d, p = [];
-  if (b.make) for (const r in b.make) if (E.resOpen(s, r)) p.push(`<span class="up">+${num(r === 'credit' ? b.make[r] : b.make[r] * d.machMul * d.m(r))} ${RES[r].name.toLowerCase()}/s</span>`);
-  if (b.use) for (const r in b.use) p.push(`<span class="dn">−${num(b.use[r] * d.machMul)} ${RES[r].name.toLowerCase()}/s</span>`);
-  if (b.e && d.eOn) { const k = b.e > 0 ? ({ solar: BIOMES[s.biome].solar * d.m('solar'), wind: BIOMES[s.biome].wind * d.m('wind') * (s.storming ? 3 : 1), geo: E.geoOf(s), storm: s.storming ? 6 : 1 }[b.src] ?? 1) * d.m('energy') : d.m('euse'); p.push(`<span class="${b.e > 0 ? 'up' : 'dn'}">${sign(+(b.e * k).toFixed(1))} energy</span>`); }
-  if (b.fx) { const fx = {}; for (const k in b.fx) if (!(k in RES) || E.resOpen(s, k)) if (!((k === 'energy' || k === 'solar') && !d.eOn) && !(k === 'hostile' && !E.has(s, 'hostility')) && !(k === 'corrode' && s.depth < 5) && !(k === 'survey' && !E.has(s, 'survey'))) fx[k] = b.fx[k]; p.push(fxHtml(fx)); }
+  for (const r in b.make || {}) if (E.resOpen(s, r)) p.push(`<span class="up">+${num(b.make[r] * d.machMul * d.m(r))} ${RES[r].name.toLowerCase()}/s</span>`);
+  for (const r in b.use || {}) p.push(`<span class="dn">−${num(b.use[r] * d.machMul)} ${RES[r].name.toLowerCase()}/s</span>`);
+  if (b.e && d.eOn) p.push(`<span class="${b.e > 0 ? 'up' : 'dn'}">${sign(+(b.e * (b.e > 0 ? (d.src[b.src] ?? 1) * d.m('energy') : d.m('euse'))).toFixed(1))} energy</span>`);
+  if (b.fx) p.push(fxHtml(seen(s, b.fx)));
   if (b.note) p.push(`<span class="mut">${b.note}</span>`);
   return p.join(' ');
 }
-export const perkText = p => PERKS[p].text ? `<span class="up">${PERKS[p].text}</span>` : fxHtml(PERKS[p].fx);
+function choiceText(s, c) {
+  const p = []; if (c.cost) p.push(`<span class="pay">Pay ${chips(scaled(s, c.cost), E.supplies(s))}</span>`); if (c.give) p.push(`<span>Get ${chips(scaled(s, c.give))}</span>`); if (c.fx) p.push(fxHtml(seen(s, c.fx)));
+  return p.join(' ');
+}
+const scaled = (s, c) => Object.fromEntries(Object.entries(c).map(([r, n]) => [r, n * s.scale]));
 
-function meters(s) {
-  const G = E.goal(s), [a, b] = E.stabRate(s), sr = E.strainRate(s), marks = [1, 2, 3, 4, 5, 7, 9, 11, 13];
-  const len = E.LEN(s), into = s.t % len, left = s.storming ? len - into : E.CALM - into, st = BIOMES[s.biome].storm;
-  return `<header class="hero"><canvas id="scene" aria-hidden="true"></canvas><div class="hero-top"><div><h1>${esc(s.name)}</h1><p>${BIOMES[s.biome].name} world, depth ${s.depth}${s.traits.length ? '. ' + s.traits.map(t => TRAITS[t].name).join(', ') : ''}${s.trial ? '. Trial: ' + TRIALS[s.trial].name : ''}</p></div>
+export function timeline(storms, name, now = null) {
+  const at = t => Math.min(100, t / SPAN * 100);
+  return `<div class="tl" role="img" aria-label="${storms[0][1] > 9000 ? name + ' without end' : `${name} from ${storms.map(([a, b]) => `${time(a)} to ${time(b)}`).join(', ')}`}">${storms.map(([a, b]) => `<i style="left:${at(a)}%;width:${at(b) - at(a)}%"></i>`).join('')}${now === null ? '' : `<u style="left:${at(now)}%"></u>`}${[0, 60, 120, 180].map(t => `<span style="left:${at(t)}%">${time(t)}</span>`).join('')}</div>`;
+}
+const sub = s => `${BIOMES[s.biome].name} world, depth ${s.depth}${s.trial ? '. Trial: ' + TRIALS[s.trial].name : ''}`;
+
+// ---------------------------------------------------------------- shares, used by both screens
+function workers(s) {
+  const tot = Object.keys(JOBS).filter(j => E.jobOpen(s, j)).reduce((a, j) => a + (s.jw[j] || 0), 0) || 1, lock = s.phase === 'run' && s.trial && TRIALS[s.trial].locked;
+  return `<section class="panel people"><h2>Workers <span>${s.pop}</span></h2><p class="mut">${s.phase === 'plan' ? 'Set how the crew is split. New arrivals follow the same split.' : 'Shift the split whenever you like.'}</p>
+  ${Object.keys(JOBS).filter(j => E.jobOpen(s, j)).map(j => { const w = s.jw[j] || 0, J = JOBS[j]; return `<div class="job" data-k="${j}">${ico(J.res)}<span class="jn"><b>${J.name}</b><small>${s.jobs[j]} at work, ${num(s.jobs[j] * s.d.rate[j])} ${RES[J.res].name.toLowerCase()}/s</small></span>${btn(`jobw:${j}:-1`, '−', !lock && w > 0, 'sq', `aria-label="Smaller share of ${J.name}"`)}<b class="jc">${Math.round(w / tot * 100)}%</b>${btn(`jobw:${j}:1`, '+', !lock && w < 9, 'sq', `aria-label="Larger share of ${J.name}"`)}</div>`; }).join('')}</section>`;
+}
+const orderOf = s => E.usable(s);
+function buildings(s) {
+  const run = s.phase === 'run', lock = run && s.trial && TRIALS[s.trial].locked, full = E.landUsed(s) >= s.d.land, nx = run ? E.nextBuild(s) : null, ec = E.epochCost(s);
+  const status = !run ? '' : full && !(nx?.wait === 'epoch') ? `<p class="warn">No land left${ec ? '. Growing makes room.' : '.'}</p>` : `<p class="mut">${nx?.wait === 'epoch' ? `Saving up to become ${aTown(s.epoch + 1)}, ${nx.eta < 1 ? 'any moment' : 'about ' + time(nx.eta)}` : nx?.id ? `Next: ${BUILDINGS[nx.id].name.toLowerCase()}` : 'Waiting for materials'}</p>`;
+  return `<section class="panel blds"><h2>Buildings <span>${run ? `${E.landUsed(s)} / ${s.d.land}` : `room for ${s.d.land}`}</span></h2>
+  ${run ? status : '<p class="mut">The colony builds these by itself, in the proportions you set. Zero means never.</p>'}
+  <div class="grid">${orderOf(s).map(id => { const w = s.bw[id] || 0, n = s.b[id] || 0, c = E.costOf(s, id), ok = run && !lock && !full && E.canPay(s, c), B = BUILDINGS[id]; return `<div class="b${ok ? ' ok' : ''}${w ? '' : ' none'}" data-k="${id}"><div class="bh"><span class="jn"><b>${B.name}</b>${run ? `<i>${n || ''}</i>` : ''}</span>${btn(`buildw:${id}:-1`, '−', !lock && w > 0, 'sq', `aria-label="Fewer: ${B.name}"`)}<b class="jc">${w}</b>${btn(`buildw:${id}:1`, '+', !lock && w < 9, 'sq', `aria-label="More: ${B.name}"`)}</div><small>${buildingText(s, id)}</small>${run ? btn('build:' + id, `Build ${chips(c, s.res)}`, ok, 'bn', `aria-label="Build one ${B.name} now"`) : ''}</div>`; }).join('')}</div>
+  ${ec ? `<div class="epoch"><div><b>Grow from ${EPOCHS[s.epoch].name.toLowerCase()} to ${EPOCHS[s.epoch + 1].name.toLowerCase()}</b><small class="mut">Doubles everything the colony makes, and adds 10 land. Costs ${chips(ec, run ? s.res : undefined)}</small></div>${btn('grow', s.grow ? 'As soon as possible' : 'Not now', !lock, s.grow ? 'on' : '')}</div>` : ''}</section>`;
+}
+
+// ---------------------------------------------------------------- the plan
+export const horizon = (m, s) => ((m.ark.oracle || 0) >= 2 ? 400 : (m.ark.oracle || 0) >= 1 ? (s.storms[1]?.[0] ?? 88) : Math.min(60, s.storms[0][0] || 60));
+function missing(s) {
+  const a = Math.min(E.picksOf(s), s.hand.bp.length) - s.bps.length, b = Math.min(E.creedsOf(s), s.hand.perk.length) - s.perks.length, c = s.encounters.filter(e => e.pick == null).length;
+  return [c && 'settle the encounter', a > 0 && `pick ${a} blueprint${a > 1 ? 's' : ''}`, b > 0 && `pick ${b} doctrine${b > 1 ? 's' : ''}`].filter(Boolean);
+}
+function forecastHtml(s, f) {
+  if (!f) return '';
+  const warn = []; if (f.hungry !== null) warn.push(`Food runs out at ${time(f.hungry)}`); if (f.dark !== null) warn.push(`Power falls short from ${time(f.dark)}`); if (f.morale < 45) warn.push(`Morale sinks to ${Math.round(f.morale)}`);
+  return `<section class="panel fc" aria-live="polite"><h2>Forecast <span>${f.end ? 'to the end' : 'at ' + time(f.t)}</span></h2>
+  <p>${f.pop} colonists, ${f.builds} buildings, ${EPOCHS[f.epoch].name.toLowerCase()}, morale ${Math.round(f.morale)}.</p>
+  <div class="rates">${Object.keys(RES).filter(r => E.resOpen(s, r)).map(r => `<span title="${RES[r].name}">${ico(r)}${num(f.made[r])}/s</span>`).join('')}</div>
+  ${s.demands.map((x, i) => `<div class="fd"><span>${demandText(x.id, E.needOf(s, x))}</span><b class="${f.demands[i] >= 1 ? 'up' : ''}">${f.demands[i] >= 2 ? num(f.demands[i]) + 'x' : Math.round(f.demands[i] * 100) + '%'}</b></div>`).join('')}
+  ${warn.map(w => `<p class="warn">${w}.</p>`).join('')}
+  ${f.end ? `<p class="${f.won ? 'up' : 'warn'}">${f.won ? `Holds, at grade ${ROMAN[f.grade]}, without you lifting a finger.` : 'Falls short on its own. Your commands can make up some of it.'}</p>` : `<p class="mut">Growth speeds up a lot after this, so small numbers now are normal.</p>`}</section>`;
+}
+export function planHtml(s, f, tip) {
+  const d = s.d, B = BIOMES[s.biome], miss = missing(s), need = s.hand.bp.length > 0;
+  const laws = E.has(s, 'edicts'), tiers = s.path.length, col = [];
+  s.encounters.forEach((e, i) => { const ev = EVENTS[e.id]; col.push(`<section class="panel" data-k="ev${i}"><h2>${ev.name}</h2><p class="mut">${ev.text}</p><div class="pick three">${ev.choices.map((c, k) => { const old = e.pick === k, base = E.supplies(s), ok = old || Object.keys(c.cost || {}).every(r => base[r] + (e.pick != null ? (ev.choices[e.pick].cost?.[r] || 0) * s.scale : 0) >= c.cost[r] * s.scale); return btn(`encounter:${i}:${k}`, `<b>${c.label}</b><small>${choiceText(s, c)}</small>`, ok, 'opt' + (old ? ' got' : '')); }).join('')}</div></section>`); });
+  if (need) col.push(`<section class="panel" data-k="bp"><h2>Blueprints <span>${s.bps.length} of ${E.picksOf(s)} picked</span></h2><p class="mut">Only what you pick here can be built, next to the basics.</p><div class="pick three">${s.hand.bp.map(id => btn('bp:' + id, `<b>${BUILDINGS[id].name}</b><small>${buildingText(s, id)}</small><small>${chips(E.costOf(s, id))}</small>`, s.bps.includes(id) || s.bps.length < E.picksOf(s) || E.picksOf(s) === 1, 'opt' + (s.bps.includes(id) ? ' got' : ''), `aria-pressed="${s.bps.includes(id)}"`)).join('')}</div></section>`);
+  col.push(`<section class="panel" data-k="pk"><h2>Doctrine${E.creedsOf(s) > 1 ? 's' : ''} <span>${s.perks.length} of ${E.creedsOf(s)} picked</span></h2><div class="pick three">${s.hand.perk.map(id => btn('perk:' + id, `<b>${PERKS[id].name}</b>${PERKS[id].r > 1 ? `<em>${PERKS[id].r === 2 ? 'rare' : 'epic'}</em>` : ''}<small>${perkText(id)}</small>`, s.perks.includes(id) || s.perks.length < E.creedsOf(s) || E.creedsOf(s) === 1, `opt r${PERKS[id].r}${s.perks.includes(id) ? ' got' : ''}`, `aria-pressed="${s.perks.includes(id)}"`)).join('')}</div><div class="rowb">${btn('reroll', `Deal again (${s.rerolls} left)`, s.rerolls > 0)}</div></section>`);
+  if (laws) col.push(`<section class="panel" data-k="law"><h2>Law <span>${s.edicts.length} of ${s.statute ? 2 : 1} passed, optional</span></h2><div class="pick three">${Object.keys(EDICTS).map(e => btn('law:' + e, `<b>${EDICTS[e].name}</b><small>${fxHtml(seen(s, EDICTS[e].fx))}</small>`, true, 'opt' + (s.edicts.includes(e) ? ' got' : ''))).join('')}</div></section>`);
+  if (tiers) col.push(`<section class="panel" data-k="tech"><h2>Research <span>scholars unlock these in order</span></h2>${s.path.map((id, i) => `<details class="tier" data-k="t${i}" ${i === 0 && tiers <= 2 ? 'open' : ''}><summary><b>${i + 1}. ${TECHS[i].picks[id].name}</b> <small>${fxHtml(seen(s, TECHS[i].picks[id].fx))}</small> ${chips({ insight: E.techCost(s, i) })}</summary><div class="pick three">${Object.keys(TECHS[i].picks).map(k => btn(`path:${i}:${k}`, `<b>${TECHS[i].picks[k].name}</b><small>${fxHtml(seen(s, TECHS[i].picks[k].fx))}</small>`, true, 'opt' + (k === id ? ' got' : ''))).join('')}</div></details>`).join('')}</section>`);
+  return `<header class="hero short"><canvas id="scene" aria-hidden="true"></canvas><div class="hero-top"><div><h1>${esc(s.name)}</h1><p>${sub(s)}</p></div><div class="speed">${btn('cancel', 'Back to the map')}${btn('menu', 'Menu')}</div></div></header>
+  <div class="plancols"><div class="world">${tip ? `<div class="card tip" data-k="tip"><p>${tip}</p></div>` : ''}<section class="panel"><h2>What this world asks for</h2><ul class="asks">${s.demands.map(x => `<li>${ico(DEMANDS[x.id].res || { pop: 'people', morale: 'comfort', build: 'ore', epoch: 'shard' }[x.id])}${demandText(x.id, E.needOf(s, x))}</li>`).join('')}</ul><p class="mut">Do all of it before threat fills, in about two and a half minutes.</p>
+  <h3>${B.storm.name}</h3>${timeline(s.storms, B.storm.name)}<p>${fxHtml(seen(s, scaleStorm(B.storm.fx, d.sevNext)))}</p>
+  <details class="rules" data-k="force"><summary>Everything in force here</summary><div class="list">${force(s)}</div></details></section>${forecastHtml(s, f)}</div>
+  <main class="choose">${col.join('')}</main><div class="split">${workers(s)}${buildings(s)}</div></div>
+  <div class="dock"><div class="sup"><span class="mut">In the hold</span> ${chips(Object.fromEntries(Object.keys(RES).filter(r => s.res[r] > 0.5).map(r => [r, s.res[r]])))}</div>${btn('start', miss.length ? `First, ${miss.join(' and ')}` : 'Run', !miss.length, 'big run')}</div>`;
+}
+const scaleStorm = (fx, k) => Object.fromEntries(Object.entries(fx).map(([a, v]) => [a, +(v * k).toFixed(2)]));
+function force(s) {
+  const row = (n, fx, t) => `<div><b>${n}</b> ${t ? `<span class="mut">${t}</span>` : fxHtml(seen(s, fx))}</div>`;
+  return [row(BIOMES[s.biome].name, BIOMES[s.biome].fx), ...s.traits.map(t => row(TRAITS[t].name, TRAITS[t].fx)), row(SPECIES[s.species].name, SPECIES[s.species].fx), ...s.cargo.map(c => `<div><b>${CARGO[c].name}</b> ${CARGO[c].give ? chips(scaled(s, CARGO[c].give)) : fxHtml(CARGO[c].fx)}</div>`), s.trial ? row(TRIALS[s.trial].name, null, TRIALS[s.trial].text) : '', ...DEPTHS.slice(1, s.depth + 1).map(x => row(x.name, null, x.text))].join('');
+}
+
+// ---------------------------------------------------------------- the run
+function demandCard(s, x) {
+  const D = DEMANDS[x.id], need = E.needOf(s, x), next = s.grade && D.res ? E.GRADES[Math.min(5, s.grade)] : 1, p = x.got / (need * next), f = x.got / need;
+  const val = x.id === 'epoch' ? `${EPOCHS[x.got].name}` : x.id === 'morale' ? `${Math.floor(Math.min(x.got, need))} / ${Math.ceil(need)}s` : `${num(x.got)} / ${num(D.res ? need * next : Math.ceil(need))}`;
+  return `<div class="dm${p >= 1 ? ' met' : ''}" data-k="${x.id}"><b>${demandText(x.id, need * next)}</b><div class="bar"><i style="width:${Math.min(100, p * 100)}%"></i></div><small>${val}${x.met ? `<span class="up">${D.res && f >= 1.1 ? num(f) + 'x' : 'met'}</span>` : ''}</small></div>`;
+}
+export function runHtml(s, tip) {
+  const d = s.d, st = BIOMES[s.biome].storm, next = s.storms.find(([a, b]) => s.t < b), left = E.timeLeft(s), parts = E.threatParts(s), lock = s.trial && TRIALS[s.trial].locked, always = s.trial && TRIALS[s.trial].always;
+  const cmds = lock ? '' : Object.keys(COMMANDS).filter(c => COMMANDS[c].lv <= s.lv).map((c, i) => { const C = COMMANDS[c], w = (s.cool[c] || 0) - s.t, on = s.active[c] ? s.active[c] - s.t : 0, full = C.cool * d.m('recharge'); return `<button data-k="${c}" data-a="command:${c}" class="cmd${on ? ' live' : w <= 0 ? ' ready' : ''}" ${w > 0 ? 'aria-disabled="true"' : ''}><i style="width:${on ? on / C.dur * 100 : w > 0 ? Math.max(0, 100 - w / full * 100) : 100}%"></i><b>${C.name}</b><small>${on ? `${Math.ceil(on)}s left` : w > 0 ? `ready in ${Math.ceil(w)}s` : C.text}</small></button>`; }).join('');
+  return `<header class="hero"><canvas id="scene" aria-hidden="true"></canvas><div class="hero-top"><div><h1>${esc(s.name)}</h1><p>${EPOCHS[s.epoch].name} of ${s.pop} on a ${BIOMES[s.biome].name.toLowerCase()} world, depth ${s.depth}</p></div>
   <div class="speed" role="group" aria-label="Game speed">${[0, 1, 1.5, 2].filter(v => v <= s.maxSpeed).map(v => btn('speed:' + v, v === 0 ? 'Pause' : v + 'x', true, s.speed === v ? 'on' : '')).join('')}${btn('menu', 'Menu')}</div></div>
-  <div class="season"><b>${s.storming ? st.name : 'Calm'}</b> <span>${s.trial && TRIALS[s.trial].always ? 'without end' : `${time(left)} left`}, season ${s.cycle + 1}</span><span class="sv">${s.storming ? 'Now' : 'Then ' + st.name.toLowerCase()}: ${fxHtml(Object.fromEntries(Object.entries(st.fx).filter(([k]) => !(k in RES || k === 'solar' || k === 'energy' || k === 'euse' || k === 'survey') || (k in RES ? E.resOpen(s, k) : k === 'survey' ? E.has(s, 'survey') : s.d.eOn)).map(([k, v]) => [k, +(v * (s.storming ? s.d.sev : (0.55 + 0.1 * s.cycle) * (1 + 0.02 * s.depth) * s.d.m('storm') * (1 + 0.06 * s.hostLvl))).toFixed(2)])))}</span></div></header>
-  <section class="meters"><div class="meter stab"><div class="lab"><b>Stability</b><span>${s.stab.toFixed(1)} / ${G}</span><span class="mut">+${(a + b).toFixed(2)}/min</span></div><div class="bar"><i style="width:${Math.min(100, s.stab / G * 100)}%"></i>${marks.filter(m => m < G).map(m => `<u style="left:${m / G * 100}%" class="${s.stab >= m ? 'got' : ''}"></u>`).join('')}</div></div>
-  <div class="meter strain${s.strain > 10 ? ' hot' : ''}"><div class="lab"><b>Strain</b><span>${s.strain.toFixed(1)} / ${E.STRAIN_MAX}</span><span class="mut">+${sr.toFixed(2)}/min</span></div><div class="bar"><i style="width:${Math.min(100, s.strain / E.STRAIN_MAX * 100)}%"></i></div></div></section>`;
-}
-
-function decisions(s, tips) {
-  const o = [];
-  if (tips) o.push(`<div class="card tip" data-k="tip"><p>${tips}</p></div>`);
-  if (s.event) { const ev = EVENTS[s.event.id]; o.push(`<div class="card event" data-k="ev-${s.event.id}"><div class="ch"><h3>${ev.name}</h3><span class="clock">${time(s.event.until - s.t)}</span></div><p>${ev.text}</p>${E.openChoices(s, ev).map(c => btn('event:' + c.i, `<b>${c.label}</b><small>${outHtml(s, c.out)}</small>`, !c.out.cost || E.canPay(s, E.scaled(s, c.out.cost)), 'opt')).join('')}</div>`); }
-  for (const x of s.sites) if (x.work >= x.need) { const S = SITES[x.kind]; o.push(`<div class="card event" data-k="si-${x.id}"><div class="ch"><h3>${S.name}</h3><span class="mut">surveyed</span></div>${E.openChoices(s, S).map(c => btn(`site:${x.id}:${c.i}`, `<b>${c.label}</b><small>${outHtml(s, c.out)}</small>`, !c.out.cost || E.canPay(s, E.scaled(s, c.out.cost)), 'opt')).join('')}</div>`); }
-  if (s.drafts.length) { const d = s.drafts[0]; o.push(`<div class="card draft" data-k="dr-${d.kind}"><div class="ch"><h3>${d.kind === 'bp' ? 'Choose a blueprint' : 'Choose a doctrine'}</h3><span class="mut">${s.drafts.length > 1 ? `${s.drafts.length - 1} more waiting` : ''}</span></div>${d.options.map(id => d.kind === 'bp' ? btn('draft:0:' + id, `<b>${BUILDINGS[id].name}</b><small>${buildingText(s, id)}</small><small class="mut">Costs ${chips(E.costOf(s, id))}</small>`, true, 'opt') : btn('draft:0:' + id, `<b>${PERKS[id].name}</b>${PERKS[id].r > 1 ? `<em>${PERKS[id].r === 2 ? 'rare' : 'epic'}</em>` : ''}<small>${perkText(id)}</small>`, true, 'opt r' + PERKS[id].r)).join('')}${btn('reroll:0', `Reroll (${s.rerolls} left)`, s.rerolls > 0, 'thin')}</div>`); }
-  if (s.trader) o.push(`<div class="card trade" data-k="trader"><div class="ch"><h3>Trader in orbit</h3><span class="clock">${time(s.trader.until - s.t)}</span></div>${s.trader.wants.map((w, i) => btn('sell:' + i, `<b>Sell ${chips({ [w.res]: w.n }, s.res)}</b><small>for ${chips({ credit: w.pay })} <span class="mut">${w.left} left</span></small>`, w.left > 0 && s.res[w.res] >= w.n, 'opt row')).join('')}${s.trader.sells.map((x, i) => btn('buy:' + i, `<b>${x.what}</b><small>${x.sold ? 'sold' : chips({ credit: x.price }, s.res)}</small>`, !x.sold && s.res.credit >= x.price, 'opt row')).join('')}</div>`);
-  // directives
-  o.push(`<div class="card dirs" data-k="dirs"><div class="ch"><h3>Directives</h3><span class="mut">+1 stability each</span></div>${s.directives.map((x, i) => { const [p, n] = E.directiveProgress(s, x), D = DIRECTIVES[x.id], ok = D.kind === 'deliver' && p >= n; return `<div class="dir"><div><b>${dirText(s, x)}</b><small>${num(Math.min(p, n))} / ${num(n)}${D.kind === 'morale' ? ' seconds' : ''}, reward ${BONUSES[x.bonus].text}</small><div class="bar thinbar"><i style="width:${Math.min(100, p / n * 100)}%"></i></div></div>${D.kind === 'deliver' ? btn('deliver:' + i, 'Deliver', ok, ok ? 'go' : '') : ''}${btn('drop:' + i, '×', true, 'x', 'aria-label="Abandon this directive, +0.75 strain" title="Abandon, +0.75 strain"')}</div>`; }).join('')}${s.offers.length && s.directives.length < 2 ? `<p class="mut">Pick one to take on:</p>${s.offers.map((x, i) => btn('offer:' + i, `<b>${dirText(s, x)}</b><small>Reward: ${BONUSES[x.bonus].text}</small>`, true, 'opt')).join('')}` : s.directives.length < 2 ? `<p class="mut">Next offer in ${time(s.nextOffer - s.t)}</p>` : ''}</div>`);
-  return o.join('');
-}
-function dirText(s, x) { const D = DIRECTIVES[x.id]; return { deliver: () => `Deliver ${num(x.n)} ${RES[D.res]?.name.toLowerCase()}`, pop: () => `Grow to ${x.n} colonists`, morale: () => `Keep morale at ${x.n} for ${D.hold}s`, tech: () => 'Research a technology', site: () => 'Survey a site', build: () => `Raise ${D.add} buildings`, energy: () => `Have ${x.n} spare energy` }[D.kind](); }
-
-function stores(s) {
-  const d = s.d;
-  return `<section class="panel stores"><h2>Stores</h2>${Object.keys(RES).filter(r => E.resOpen(s, r)).map(r => { const f = s.flow?.[r] || 0, cap = d.cap[r], full = cap !== Infinity && s.res[r] >= cap * 0.995; return `<div class="res${full ? ' full' : ''}" data-k="${r}">${ico(r)}<span class="rn">${RES[r].name}</span><span class="rv">${num(s.res[r])}${cap === Infinity ? '' : `<small>/${num(cap)}</small>`}</span><span class="rf ${f < -0.005 ? 'dn' : 'up'}">${Math.abs(f) > 0.005 ? sign(+f.toFixed(2)) + '/s' : ''}</span></div>`; }).join('')}
-  ${d.eOn ? `<div class="res" data-k="energy">${ico('energy')}<span class="rn">Energy</span><span class="rv">${num(+d.eSupply.toFixed(1))}<small>/${num(+d.eUse.toFixed(1))} used</small></span><span class="rf ${d.eSupply < d.eUse ? 'dn' : 'up'}">${d.eSupply < d.eUse ? Math.round(d.eRatio * 100) + '% power' : ''}</span></div>` : ''}
-  <div class="crafts">${Object.keys(CRAFTS).filter(c => E.resOpen(s, c)).map(c => { const F = CRAFTS[c].from; let max = Infinity; for (const r in F) max = Math.min(max, s.res[r] / F[r]); const y = d.m('craft'), unit = s.scale * 2 ** s.epoch; return `<div class="craft" data-k="${c}"><span>Craft ${RES[c].name.toLowerCase()} <small class="mut">${chips(Object.fromEntries(Object.keys(F).map(r => [r, F[r] / y])))}each</small></span>${btn(`craft:${c}:${2 ** s.epoch}`, '+' + num(unit * y), max >= unit)}${btn(`craft:${c}:half`, 'half', max >= unit)}${btn(`craft:${c}:max`, 'max', max >= unit * 0.2)}${s.flags.crafter ? btn('autoCraft:' + c, 'auto', true, s.autoCraft[c] ? 'on' : '') : ''}</div>`; }).join('')}</div></section>`;
-}
-function people(s) {
-  const d = s.d, fr = E.free(s), mt = E.moraleTarget(s);
-  return `<section class="panel people"><h2>Colonists <span>${s.pop} / ${d.housing}</span></h2>
-  <details class="morale" data-k="mor"><summary><b>Morale ${s.morale.toFixed(0)}</b> <span class="mut">expected ${E.demand(s).toFixed(0)}, workers at ${Math.round(d.morMul * 100)}%</span></summary>${mt.filter(p => p[1]).map(p => `<div><span>${p[0]}</span><span class="${p[1] < 0 ? 'dn' : 'up'}">${sign(Math.round(p[1]))}</span></div>`).join('')}</details>
-  ${E.has(s, 'hostility') ? `<div class="host"><span><b>Hostility ${s.hostLvl}</b> <small class="mut">${Math.round(d.hostPts % 25)}/25 to next. Each level: −3 morale, worse storms</small></span>${btn('vigil', s.vigil ? 'End vigil' : 'Hold vigil', true, s.vigil ? 'on' : '', `title="Burns ${num(E.vigilCost(s))} food per second, -25 hostility"`)}</div>` : ''}
-  ${Object.keys(JOBS).filter(j => E.jobOpen(s, j)).map(j => `<div class="job" data-k="${j}">${btn('star:' + j, s.star === j ? '★' : '☆', true, 'star' + (s.star === j ? ' on' : ''), `aria-label="Send new colonists to ${JOBS[j].name}" title="New colonists go here"`)}<span class="jn">${JOBS[j].name}<small>${j === 'scout' ? `${num(+(s.jobs[j] * d.rate[j] + d.f('scouts') * d.m('survey')).toFixed(1))} survey/s` : `${num(+(s.jobs[j] * d.rate[j]).toFixed(2))} ${JOBS[j].res}/s`}</small></span>${btn(`job:${j}:-1`, '−', s.jobs[j] > 0, 'sq', `aria-label="Fewer ${JOBS[j].name}"`)}<b class="jc">${s.jobs[j]}</b>${btn(`job:${j}:1`, '+', fr > 0, 'sq', `aria-label="More ${JOBS[j].name}"`)}${btn(`move:${j}`, 'all', fr > 0, 'sq w')}</div>`).join('')}
-  <p class="${fr ? 'warn' : 'mut'}">${fr ? `${fr} idle colonist${fr > 1 ? 's' : ''}` : s.pop >= d.housing ? 'No free beds. Build housing to grow.' : 'Everyone has work.'}</p></section>`;
-}
-const GROUPS = ['Raw', 'Power', 'Industry', 'Colony', 'Knowledge', 'Stability'];
-function build(s) {
-  const used = E.landUsed(s), full = used >= s.d.land, ec = E.epochCost(s), lim = s.trial && s.epoch >= (TRIALS[s.trial].epochMax ?? 9);
-  return `<div class="epoch"><div><b>${EPOCHS[s.epoch].name}</b>${ec && !lim ? ` <span class="mut">Next: ${EPOCHS[s.epoch + 1].name}. Doubles all production, more storage and land, +0.5 stability${E.has(s, 'hostility') ? ', +14 hostility' : ''}</span>` : ' <span class="mut">Fully grown</span>'}</div>${ec && !lim ? btn('epoch', `Advance ${chips(ec, s.res)} <small>${wait(s, ec)}</small>`, E.canPay(s, ec), 'big') : ''}</div>
-  <p class="land ${full ? 'warn' : 'mut'}">Land ${used} / ${s.d.land}${full ? '. No room left: raze something or advance.' : ''}</p>
-  ${GROUPS.map(g => { const ids = Object.keys(BUILDINGS).filter(id => BUILDINGS[id].group === g && (BUILDINGS[id].ess || s.bps.includes(id)) && E.buildOpen(s, id)); return ids.length ? `<h3 data-k="h${g}">${g}</h3><div class="grid" data-k="g${g}">${ids.map(id => { const c = E.costOf(s, id), ok = E.canPay(s, c) && !full, n = s.b[id] || 0, off = s.off[id] || 0, ru = s.rust[id] || 0, B = BUILDINGS[id]; return `<div class="b${ok ? ' ok' : ''}" data-k="${id}">${btn('build:' + id, `<span class="bt"><b>${B.name}</b><i>${n || ''}</i></span><small>${buildingText(s, id)}</small><span class="bc">${chips(c, s.res)}<small class="mut">${E.canPay(s, c) ? '' : wait(s, c)}</small></span>`, ok, 'bb')}${n || s.flags.foremen ? `<div class="bx">${ru ? btn('repair:' + id, `Repair ${ru} ${chips(E.repairCost(s, id), s.res)}`, E.canPay(s, E.repairCost(s, id)), 'warnb') : ''}${s.flags.foremen ? btn('auto:' + id, 'auto', true, s.auto[id] ? 'on' : '') : ''}${n && (B.use || B.e < 0) ? btn('power:' + id, off ? 'off' : 'on', true, off ? '' : 'on') : ''}${n ? btn('raze:' + id, 'raze', true, '', 'title="Refunds half"') : ''}</div>` : ''}</div>`; }).join('')}</div>` : ''; }).join('')}`;
-}
-function research(s) {
-  return `<p class="mut">One technology per tier. The others close for this landing${s.flags.thesis > 0 ? `, but you may take ${s.flags.thesis} extra at triple price` : ''}.</p>` + TECHS.map((T, i) => { const c = { insight: E.techCost(s, i) }, open = E.techOpen(s, i); return `<div class="tier" data-k="t${i}"><h3>Tier ${i + 1} <span>${open ? chips(c, s.res) + ' ' + wait(s, c) : ''}</span></h3><div class="grid three">${Object.keys(T.picks).map(id => { const got = s.techs.includes(id); return btn('tech:' + id, `<b>${T.picks[id].name}</b><small>${fxHtml(T.picks[id].fx)}</small>`, open && !got && E.canPay(s, c), 'opt' + (got ? ' got' : !open ? ' shut' : '')); }).join('')}</div></div>`; }).join('');
-}
-function survey(s) {
-  return `<p class="mut">Scouts explore one site at a time. ${s.res.relic >= 1 ? 'A relic can be spent in two ways:' : 'Relics can be spent to calm the planet or adopt a doctrine.'}</p>${s.res.relic >= 1 ? `<div class="rowb">${btn('relic:calm', 'Spend 1 relic: −1.75 strain')}${btn('relic:perk', 'Spend 1 relic: doctrine draft')}</div>` : ''}<div class="grid">${s.sites.map(x => { const S = SITES[x.kind], done = x.work >= x.need, on = s.target === x.id, sp = s.jobs.scout * s.d.rate.scout + s.d.f('scouts') * s.d.m('survey'); return `<div class="site${on ? ' on' : ''}" data-k="s${x.id}"><b>${S.name}</b><small class="mut">${E.openChoices(s, S).map(c => c.label.toLowerCase()).join(', ')}</small><div class="bar thinbar"><i style="width:${Math.min(100, x.work / x.need * 100)}%"></i></div>${done ? '<span class="up">Waiting for your choice</span>' : btn('target:' + x.id, on ? `Surveying${sp > 0 ? ', ' + time((x.need - x.work) / sp) : ': assign scouts'}` : 'Send scouts', true, on ? 'on' : '')}</div>`; }).join('') || '<p>Nothing left to find here.</p>'}</div>`;
-}
-function council(s) {
-  return `${E.has(s, 'edicts') ? `<h3>Edicts <span>${s.flags.statute ? 'two' : 'one'} at a time${s.edictCd > s.t ? ', next change in ' + time(s.edictCd - s.t) : ''}</span></h3><div class="grid">${Object.keys(EDICTS).map(e => btn('edict:' + e, `<b>${EDICTS[e].name}</b><small>${fxHtml(EDICTS[e].fx)}</small>`, s.edicts.includes(e) || s.edictCd <= s.t, 'opt' + (s.edicts.includes(e) ? ' got' : ''))).join('')}</div>` : ''}
-  <h3>Doctrines</h3><div class="list">${s.perks.map(p => `<div><b>${PERKS[p].name}</b> ${perkText(p)}</div>`).join('') || '<p class="mut">None yet.</p>'}</div>
-  <h3>In force</h3><div class="list"><div><b>${SPECIES[s.species].name}</b> ${fxHtml(SPECIES[s.species].fx)}</div><div><b>${BIOMES[s.biome].name}</b> ${fxHtml(BIOMES[s.biome].fx)}</div>${s.traits.map(t => `<div><b>${TRAITS[t].name}</b> ${fxHtml(TRAITS[t].fx)}</div>`).join('')}${s.perms.filter(p => Object.values(p.fx).some(Boolean)).map(p => `<div><b>${p.name}</b> ${fxHtml(p.fx)}</div>`).join('')}${s.buffs.map(b => `<div><b>${b.name}</b> ${fxHtml(b.fx)} <span class="mut">${time(b.until - s.t)}</span></div>`).join('')}${DEPTHS.slice(1, s.depth + 1).map(d => `<div><b>${d.name}</b> <span class="mut">${d.text}</span></div>`).join('')}</div>`;
-}
-
-export function landingHtml(s, ui, tips) {
-  const tabs = [['build', 'Build'], E.has(s, 'research') && ['research', 'Research'], E.has(s, 'survey') && ['survey', 'Survey'], ['council', 'Council']].filter(Boolean);
-  const canTech = E.has(s, 'research') && TECHS.some((T, i) => !s.techs.some(t => E.TECH_BY_ID[t].tier === i) && E.techOpen(s, i) && s.res.insight >= E.techCost(s, i));
-  const mark = { research: canTech, survey: E.has(s, 'survey') && s.target == null && s.sites.length > 0 };
-  return `${meters(s)}<div class="cols"><aside class="right">${decisions(s, tips)}<div class="card log" data-k="log"><h3>Log</h3>${s.log.slice(0, 12).map(l => `<p class="${l.kind}"><time>${time(l.t)}</time> ${esc(l.text)}</p>`).join('')}</div></aside><div class="left">${stores(s)}${people(s)}</div><main class="mid panel"><nav class="tabs">${tabs.map(([k, n]) => btn('tab:' + k, n + (mark[k] ? '<i class="dot"></i>' : ''), true, ui.tab === k ? 'on' : '')).join('')}</nav><div class="body" data-k="b-${ui.tab}">${ui.tab === 'research' ? research(s) : ui.tab === 'survey' ? survey(s) : ui.tab === 'council' ? council(s) : build(s)}</div></main></div>`;
+  <div class="season"><b>${s.storming ? st.name : 'Calm'}</b> ${always ? 'without end' : next ? `${s.storming ? 'passes' : `until ${st.name.toLowerCase()}`} in ${time((s.storming ? next[1] : next[0]) - s.t)}` : 'until the end'}${s.storming ? `<span class="sv">${fxHtml(seen(s, scaleStorm(st.fx, d.sev)))}</span>` : ''}</div></header>
+  <section class="top3"><div class="threat${s.threat > 70 ? ' hot' : ''}"><div class="lab"><b>Threat ${Math.floor(s.threat)}%</b><span>about ${time(left)} left</span><span class="mut">${parts.map(p => `${p[0].toLowerCase()} ${p[1] > 0 ? 'speeds it up' : 'slows it'}`).join(', ')}</span></div><div class="bar"><i style="width:${s.threat}%"></i></div>${timeline(s.storms, st.name, s.t)}</div>
+  <div class="dms">${s.demands.map(x => demandCard(s, x)).join('')}</div></section>
+  ${s.grade ? `<div class="won"><p><b>This world is yours, grade ${ROMAN[s.grade]}.</b> ${s.grade < 6 ? `Stay for grade ${ROMAN[s.grade + 1]} and a bigger reward. You cannot lose it now.` : 'There is nothing left to prove.'}</p>${btn('finish', 'Settle it now', true, 'big')}</div>` : ''}
+  ${tip ? `<div class="card tip" data-k="tip"><p>${tip}</p></div>` : ''}
+  <div class="cmds">${cmds}</div>
+  <div class="cols"><div class="left"><section class="panel stores"><h2>Stores</h2>${Object.keys(RES).filter(r => E.resOpen(s, r)).map(r => { const f = s.flow[r] || 0; return `<div class="res" data-k="${r}">${ico(r)}<span class="rn">${RES[r].name}</span><span class="rv">${num(s.res[r])}</span><span class="rf ${f < -0.005 ? 'dn' : 'up'}">${Math.abs(f) > 0.005 ? sign(+f.toFixed(2)) + '/s' : ''}</span></div>`; }).join('')}
+  ${d.eOn ? `<div class="res" data-k="energy">${ico('energy')}<span class="rn">Energy</span><span class="rv">${num(+d.eSupply.toFixed(1))} / ${num(+d.eUse.toFixed(1))}</span><span class="rf ${d.eRatio < 1 ? 'dn' : 'up'}">${d.eRatio < 1 ? Math.round(d.eRatio * 100) + '% power' : ''}</span></div>` : ''}
+  <details class="morale" data-k="mor"><summary><b>Morale ${s.morale.toFixed(0)}</b> <span class="mut">workers at ${Math.round(d.morMul * 100)}%</span></summary>${E.moraleTarget(s).filter(p => Math.round(p[1])).map(p => `<div><span>${p[0]}</span><span class="${p[1] < 0 ? 'dn' : 'up'}">${sign(Math.round(p[1]))}</span></div>`).join('')}</details>
+  ${s.path.length ? `<p class="mut">${s.path[s.techs.length] ? `Researching ${E.TECH_BY_ID[s.path[s.techs.length]].name.toLowerCase()}: ${num(s.res.insight)} of ${num(E.techCost(s, s.techs.length))}` : 'All research done'}</p>` : ''}</section>${workers(s)}</div>${buildings(s)}
+  <div class="card log" data-k="log"><h3>Log</h3>${s.log.slice(0, 12).map(l => `<p class="${l.kind}"><time>${time(l.t)}</time> ${esc(l.text)}</p>`).join('')}</div></div>`;
 }
