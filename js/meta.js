@@ -1,6 +1,6 @@
 // Everything that outlives a landing: the sector map, the Ark, essences, shards.
 import { ARK, GARDEN, MASTERY, SHARDS, TRIALS, BIOMES, TRAITS, SYSTEMS, MILESTONES, CARGO, SPECIES, DEPTHS_PER_SECTOR, MAX_DEPTH } from './data.js';
-import { newRun, rnd, progress, SCALE } from './engine.js';
+import { newRun, rnd, progress, needOf, SCALE, YEAR } from './engine.js';
 
 export const MAX_LV = 18;
 export const xpFor = lv => Math.round(15 * lv ** 1.55);
@@ -45,6 +45,8 @@ export const neighbours = (m, id) => m.sector.links.filter(l => l.includes(id)).
 export const sectorCap = m => Math.min(MAX_DEPTH, m.sector.n * DEPTHS_PER_SECTOR);
 export const gateNeed = m => 6 + Math.min(3, m.sector.n);
 export const settled = m => m.sector.nodes.filter(n => n.won != null);
+// grades to collect at the deepest open depth before the next one opens
+export const pointsFor = depth => (depth < 1 ? 1 : depth < 4 ? 3 : depth < 8 ? 5 : 8);
 export const depthLimit = m => Math.min(m.maxDepth, sectorCap(m));
 export function reachable(m, n) {
   if (n.gate) return gateReady(m);
@@ -79,28 +81,32 @@ export const speciesOpen = m => Object.keys(SPECIES).filter(k => k === 'terran' 
 export function launch(m, id, opts) { m.sector.nodes[id].tries++; return preview(m, id, opts); }
 export function preview(m, id, { species = 'terran', cargo = [], depth = 0, trial = null } = {}) {
   const n = m.sector.nodes[id], lv = levelOf(m).lv, sh = m.shard;
-  // the same hand comes back until the landing is actually played
-  return newRun({ seed: n.seed ^ Math.imul(n.tries + 1, 0x9E3779B1), node: n, species, cargo: cargo.slice(0, cargoSlots(m)), trial, depth: n.gate ? sectorCap(m) : depth, lv, sys: systems(lv), metaFx: metaFx(m),
-    rare: sh.rare || 0, statute: !!sh.statute, waystation: neighbours(m, id).some(o => o.charter === 'waystation'), plan: m.plan });
+  const again = m.again?.node === id && m.again.sector === m.sector.n ? m.again : null; // a failed plan is kept until the world is settled
+  return newRun({ seed: n.seed ^ Math.imul((n.deals || 0) + 1, 0x9E3779B1), node: n, species, cargo: cargo.slice(0, cargoSlots(m)), trial, depth: n.gate ? sectorCap(m) : depth, lv, sys: systems(lv), metaFx: metaFx(m),
+    rare: sh.rare || 0, statute: !!sh.statute, waystation: neighbours(m, id).some(o => o.charter === 'waystation'), plan: again?.plan || m.plan, again });
 }
-export const cancel = (m, r) => { keepPlan(m, r); m.sector.nodes[r.node].tries--; };
-// remember how the player likes to share things out
-export function keepPlan(m, r) { const p = (m.plan ??= { jw: {}, bw: {}, path: [] }); Object.assign(p.jw, r.jw); Object.assign(p.bw, r.bw); r.path.forEach((x, i) => (p.path[i] = x)); }
+// Remember how the player likes to share things out, and the whole plan while a world resists
+export function keepPlan(m, r) { const p = (m.plan ??= { jw: {}, b: {}, path: [] }); Object.assign(p.jw, r.jw); p.b = { ...r.b }; r.path.forEach((x, i) => (p.path[i] = x)); }
+export function keepTry(m, r) {
+  keepPlan(m, r); const old = m.again?.node === r.node ? m.again.last : null;
+  m.again = { node: r.node, sector: m.sector.n, plan: structuredClone(m.plan), hand: r.hand, bps: r.bps, perks: r.perks, edicts: r.edicts, encounters: r.encounters, last: r.phase === 'run' ? { depth: r.depth, got: Object.fromEntries(r.demands.map(x => [x.id, x.got / needOf(r, x)])) } : old };
+}
+export const cancel = (m, r) => { keepTry(m, r); m.sector.nodes[r.node].tries--; };
 
 // ---------- what a landing pays
 export const echoMul = m => 1 + SHARDS.chorus.fx.echo * (m.shard.chorus || 0);
 export const danger = n => 1 + n.traits.reduce((a, t) => a + TRAITS[t].w, 0) + (n.gate ? 0.5 : 0);
 export const gradeMul = g => 1 + 0.3 * Math.max(0, g - 1);
 export function rewards(m, r) {
-  const n = m.sector.nodes[r.node], done = r.won ? 1 : progress(r), stay = Math.min(1, r.t / 60), part = r.won ? gradeMul(r.grade) : 0.5 * done * stay, mul = rewardMul(r.depth) * danger(n) * echoMul(m);
+  const n = m.sector.nodes[r.node], done = r.won ? 1 : progress(r), stay = Math.min(1, r.t / (YEAR * 0.6)), part = r.won ? gradeMul(r.grade) : 0.5 * done * stay, mul = rewardMul(r.depth) * danger(n) * echoMul(m);
   return { echo: Math.round(7 * mul * part), ess: Math.max(stay < 1 ? 0 : 1, Math.round(2.4 * (1 + r.depth * 0.5) ** 1.2 * danger(n) * part * (r.won && n.won == null ? 1.6 : 1))), xp: Math.round(16 * (1 + 0.25 * r.depth) * (r.won ? 1 : (0.3 + 0.4 * done) * stay)) };
 }
 export function finish(m, r, charter) {
-  const n = m.sector.nodes[r.node], w = rewards(m, r), before = levelOf(m).lv; keepPlan(m, r);
+  const n = m.sector.nodes[r.node], w = rewards(m, r), before = levelOf(m).lv; if (r.won) { keepPlan(m, r); m.again = null; n.deals = (n.deals || 0) + 1; } else keepTry(m, r);
   m.echo += w.echo; m.ess[r.biome] += w.ess; m.xp += w.xp; m.stats.runs++; m.stats.time += r.t;
   if (r.won) {
     m.stats.wins++; n.won = Math.max(n.won ?? 0, r.depth); n.grade = Math.max(n.grade || 0, r.grade); if (charter) n.charter = charter;
-    if (r.depth >= m.maxDepth) m.maxDepth = Math.min(MAX_DEPTH, r.depth + 1);
+    if (r.depth >= m.maxDepth && m.maxDepth < MAX_DEPTH) { m.points = (m.points || 0) + r.grade; if (m.points >= pointsFor(m.maxDepth)) { m.points = 0; m.maxDepth++; } }
     if (r.trial) m.trials[r.trial] = 1;
     m.stats.top = Math.max(m.stats.top || 0, r.grade);
     if (n.gate && r.depth >= MAX_DEPTH) m.finished = true;
@@ -138,6 +144,9 @@ export function jump(m) {
   m.shards += jumpShards(m); m.stats.jumps++;
   m.sector = newSector(m.sector.n + 1, (Math.random() * 2 ** 31) | 0); checkMiles(m, null); return true;
 }
+
+// ---------- saves from the second version: game speeds are gone (refunded), plans had another shape
+export function tidy(m) { if (m.ark.clock) m.echo += m.ark.clock > 1 ? 20400 : 400; for (const id in m.ark) if (!ARK[id]) delete m.ark[id]; if (m.plan && !m.plan.b) delete m.plan; }
 
 // ---------- saves from the first version (ten-minute landings) keep their progress; Ark spending is refunded
 export function upgradeSave(old) {

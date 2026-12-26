@@ -3,7 +3,7 @@ import { BIOMES, BUILDINGS } from './data.js';
 const hash = (a, b) => { let h = Math.imul(a ^ 0x9E3779B9, 0x85EBCA6B) ^ Math.imul(b + 77, 0xC2B2AE35); h ^= h >>> 15; h = Math.imul(h, 0x27D4EB2F); return ((h ^ (h >>> 13)) >>> 0) / 4294967296; };
 const mix = (a, b, t) => { const p = c => [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16)), x = p(a), y = p(b); return '#' + x.map((v, i) => Math.round(v + (y[i] - v) * t).toString(16).padStart(2, '0')).join(''); };
 const still = matchMedia('(prefers-reduced-motion: reduce)');
-let storm = 0, wx = 0, last = 0;
+let storm = 0, wx = 0, last = 0, pop = 0, seenRun = null, ships = [];
 
 function ridge(c, w, h, base, amp, seed, off) {
   c.beginPath(); c.moveTo(0, h);
@@ -30,6 +30,10 @@ export function drawScene(cv, s, now) {
   g.addColorStop(0, mix(mix(P.sea, P.bg, 0.55), P.bg, dim)); g.addColorStop(0.75, mix(mix(P.sky, P.land[1], 0.35), P.bg, dim + 0.1)); g.addColorStop(1, mix(P.sky, P.bg, dim));
   c.fillStyle = g; c.fillRect(0, 0, w, h);
   c.fillStyle = '#fff'; for (let i = 0; i < 46; i++) { c.globalAlpha = (1 - storm) * 0.5 * hash(i, 5); const z = hash(i, 9) > 0.8 ? 2 : 1.2; c.fillRect(hash(i, 1) * w, hash(i, 2) * h * 0.45, z, z); } c.globalAlpha = 1;
+  // the sun crosses once a year; the planet's own ring hangs behind it
+  const yr = s.phase === 'run' ? Math.min(1, s.t / s.year) : 0.08, sx = w * (0.04 + yr * 0.92), sy = h * (0.52 - 0.4 * Math.sin(Math.PI * (0.12 + yr * 0.76)));
+  c.save(); c.globalAlpha = 0.9 - storm * 0.6; const gl = c.createRadialGradient(sx, sy, 0, sx, sy, h * 0.5); gl.addColorStop(0, mix(P.acc, '#ffffff', 0.6)); gl.addColorStop(0.09, P.acc); gl.addColorStop(0.12, P.acc + '55'); gl.addColorStop(1, P.acc + '00'); c.fillStyle = gl; c.fillRect(sx - h * 0.5, sy - h * 0.5, h, h); c.restore();
+  c.save(); c.globalAlpha = 0.28 - storm * 0.15; c.strokeStyle = mix(P.sky, '#ffffff', 0.5); for (const k of [0, 7, 11]) { c.lineWidth = k === 7 ? 1 : 2.5; c.beginPath(); c.ellipse(w * 0.62, h * 1.25, w * 0.62 + k, h * 1.12 + k, -0.12, Math.PI, 0); c.stroke(); } c.restore();
   // a moon with a shadow side
   const mx = w * (0.16 + 0.1 * hash(seed, 3)), my = h * 0.33, mr = Math.min(46, h * 0.2);
   c.save(); c.globalAlpha = 1 - storm * 0.6; c.beginPath(); c.arc(mx, my, mr, 0, 7); c.clip(); c.fillStyle = mix(P.sky, '#ffffff', 0.35); c.fillRect(mx - mr, my - mr, 2 * mr, 2 * mr); c.fillStyle = mix(P.sky, P.sea, 0.45); c.beginPath(); c.arc(mx - mr * 0.42, my + mr * 0.25, mr * 1.05, 0, 7); c.fill(); c.restore();
@@ -39,10 +43,16 @@ export function drawScene(cv, s, now) {
   const items = []; for (const id in s.b) for (let i = 0; i < Math.min(12, s.b[id]); i++) items.push([BUILDINGS[id].group, hash(id.length * 131 + id.charCodeAt(0) * 7 + id.charCodeAt(1), i), hash(id.charCodeAt(1) * 31 + id.length, i + 50), id]);
   items.sort((a, b) => a[2] - b[2]);
   const lit = storm > 0.5 ? P.acc : mix(P.acc, '#ffffff', 0.4), k0 = Math.min(1.7, h / 155) * (1 + 0.08 * s.epoch);
+  // ships: arrivals come down, leavers go up
+  if (seenRun !== s.seed + s.phase) { seenRun = s.seed + s.phase; pop = s.pop; ships = []; }
+  if (s.pop !== pop) { for (let i = 0; i < Math.min(4, Math.abs(s.pop - pop)); i++) ships.push({ t: now + i * 90, up: s.pop < pop, x: hash(ships.length + s.pop, i) }); pop = s.pop; }
+  let n = 0;
   for (const [grp, a, z] of items) {
-    const spread = 0.34 + Math.min(0.62, items.length / 75), x = w * (0.56 + (a - 0.5) * spread), y = h * (0.8 + z * 0.14), k = k0 * (0.7 + z * 0.55);
-    c.save(); c.translate(x, y); c.scale(k, k); c.fillStyle = mix(P.land[1], P.bg, 0.35 + z * 0.55); (SHAPES[grp] || SHAPES.Colony)(c, s, a, lit, t); c.restore();
+    const spread = 0.34 + Math.min(0.62, items.length / 75), x = w * (0.56 + (a - 0.5) * spread), y = h * (0.8 + z * 0.14), k = k0 * (0.7 + z * 0.55), fall = s.phase === 'run' ? Math.max(0, 1 - Math.max(0, s.t - n++ * 1.1 / items.length) / 0.7) : 0;
+    c.save(); c.translate(x, y - fall * fall * h * 0.9); c.scale(k, k); if (fall > 0) { c.fillStyle = P.acc; c.globalAlpha = 0.75; c.beginPath(); c.moveTo(-4, 0); c.lineTo(4, 0); c.lineTo(0, 16 + fall * 26); c.fill(); c.globalAlpha = 1; } c.fillStyle = mix(P.land[1], P.bg, 0.35 + z * 0.55); (SHAPES[grp] || SHAPES.Colony)(c, s, a, lit, t); c.restore();
   }
+  ships = ships.filter(q => now < q.t + 1100);
+  for (const q of ships) { const k = Math.max(0, (now - q.t) / 1100), e = q.up ? k * k : 1 - (1 - k) ** 2, x = w * (0.35 + q.x * 0.5) + (q.up ? k * 60 : (1 - e) * -70), y = q.up ? h * (0.8 - e) : h * (e * 0.82); c.globalAlpha = still.matches ? 0 : 1; c.fillStyle = '#ffffff'; c.fillRect(x - 2, y - 3, 4, 6); c.fillStyle = q.up ? P.acc : mix(P.acc, '#ffffff', 0.5); c.globalAlpha *= 0.55; c.fillRect(x - 1, q.up ? y + 3 : y - 25, 2, 22); c.globalAlpha = 1; }
   c.fillStyle = mix(P.land[0], P.bg, 0.45); ridge(c, w, h, h * 0.95, h * 0.035, seed + 5, 90);
   if (storm > 0.03) {
     c.strokeStyle = P.land[2]; c.lineWidth = 1.3; c.globalAlpha = storm * 0.5; c.beginPath();

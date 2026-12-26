@@ -2,7 +2,7 @@ import { BIOMES, CARGO, COMMANDS, SYSTEMS } from './data.js';
 import * as E from './engine.js';
 import * as M from './meta.js';
 import { patch, num } from './view.js';
-import { planHtml, runHtml, horizon } from './landing.js';
+import { planHtml, runHtml } from './landing.js';
 import { homeHtml, summaryHtml, menuHtml } from './home.js';
 import { drawScene } from './scene.js';
 
@@ -17,7 +17,8 @@ function unpack(str) {
   const o = JSON.parse(str); if (o?.m?.v === 2 && o.m.sector?.nodes) { m = M.upgradeSave(o.m); run = null; ui = { ...freshUi(), depth: M.depthLimit(m) }; toast('Landings are new: plan first, then a short run. Your worlds and upgrades came along, and Ark spending was refunded.'); return; }
   if (o?.m?.v !== 3 || !o.m.sector?.nodes) throw new Error('not a save');
   const base = M.newMeta(1); m = { ...base, ...o.m, stats: { ...base.stats, ...o.m.stats } }; ui = { ...freshUi(), ...o.ui }; ui.cargo = ui.cargo.filter(c => CARGO[c]);
-  run = o.run || null; if (run) { run.d = E.derive(run); run.d = E.derive(run); if (run.phase === 'run') run.speed = 0; }
+  M.tidy(m);
+  run = o.run?.v === 3 ? o.run : null; if (run) { run.d = E.derive(run); run.d = E.derive(run); if (run.phase === 'run') run.speed = 0; }
   const away = Math.min(M.awayCap(m), Math.max(0, (Date.now() - (o.at || Date.now())) / 60000));
   if (away > 2) { const g = M.earn(m, away); if (g.echo >= 1) toast(`While you were away your colonies sent ${num(g.echo)} echoes.`); }
 }
@@ -31,24 +32,19 @@ let toastT; function toast(t) { toastEl.textContent = t; toastEl.className = 'sh
 function advice(s) {
   const lv = M.levelOf(m).lv;
   if (s.phase === 'plan') {
-    if (!m.stats.runs) return '<b>There is no clock yet.</b> See what the world asks for, pick a blueprint and a doctrine that help with it, then split your workers and buildings to match. Press Run when it looks right.';
+    if (!m.stats.runs) return '<b>One year to stand on its own.</b> Pick two blueprints and a doctrine, spend your matter on buildings, then land. There is no hurry: the clock only starts when you do.';
     const k = Object.keys(SYSTEMS).filter(x => +x <= lv && +x > (m.seenLv || 1)); if (k.length) return k.map(x => `<b>New: ${SYSTEMS[x][1].toLowerCase()}.</b> ${SYSTEMS[x][2]}`).join('<br>');
-    return m.stats.wins ? null : '<b>Not there yet.</b> Compare the demands with the forecast. Usually one of them needs more workers or more of its building, or the colony was hungry.';
+    return m.stats.wins ? null : '<b>Your last plan is still here.</b> Look for the goal that fell short, and move matter or crew towards it.';
   }
-  if (m.stats.wins || s.grade) return null;
-  if (s.starving || ((s.flow.food || 0) < 0 && s.res.food < -s.flow.food * 12)) return '<b>Food is about to run out.</b> Give the growers a larger share.';
-  if (s.t < 30) return '<b>It builds itself now, following your plan.</b> Rally doubles the workers for ten seconds. Use it as often as it comes back.';
-  if (s.storming) return '<b>A storm.</b> Brace takes most of the force out of it.';
-  if (s.morale < 45) return '<b>Morale is low,</b> so work slows down and threat speeds up. Commons help.';
-  return null;
+  return m.stats.wins || s.t > 9 ? null : '<b>Tap Rally</b> to double the crew for a moment. Save Brace for the storm.';
 }
 
 // ---------- drawing
 function render() {
   let html;
   if (run && (run.won || run.lost)) html = summaryHtml(m, run, ui);
-  else if (run?.phase === 'plan') { fc ??= E.forecast(run, horizon(m, run)); html = planHtml(run, fc, advice(run)); }
-  else if (run) { run.maxSpeed = [1, 1.5, 2][m.ark.clock || 0]; html = runHtml(run, advice(run)); }
+  else if (run?.phase === 'plan') { fc ??= E.forecast(run); const a = m.again; html = planHtml(run, fc, { tip: advice(run), last: a?.node === run.node && a.last?.depth === run.depth ? a.last : null, oracle: m.ark.oracle || 0 }); }
+  else if (run) html = runHtml(run, advice(run));
   else html = homeHtml(m, ui);
   const P = run && !run.d ? null : run ? BIOMES[run.biome].pal : null, st = document.documentElement.style;
   for (const [k, v] of [['--bg', P?.bg], ['--panel', P?.panel], ['--line', P?.line], ['--acc', P?.acc]]) P ? st.setProperty(k, v) : st.removeProperty(k);
@@ -57,7 +53,7 @@ function render() {
 
 // ---------- input
 const click = {
-  speed: v => { run.speed = +v; if (+v) m.speed = +v; }, menu: () => { ui.menu = !ui.menu; ui.leaveAsk = ui.wipeAsk = false; },
+  pause: () => { run.speed = run.speed ? 0 : 1; }, menu: () => { ui.menu = !ui.menu; ui.leaveAsk = ui.wipeAsk = false; },
   home: t => { if (run && (run.won || run.lost)) { const out = M.finish(m, run, ui.charter); run = null; ui.home = 'sector'; ui.trial = null; ui.jumpAsk = false; ui.depth = M.depthLimit(m); if (t !== 'again') toast(out.miles.length ? `Milestone reached. +${2 * out.miles.length}% production for good.` : `+${num(out.echo)} echoes.`); scrollTo(0, 0); } else if (t) { ui.home = t; ui.jumpAsk = false; } save(); },
   node: i => { ui.node = +i; ui.depth = Math.min(ui.depth, M.depthLimit(m)); if (innerWidth < 1000) requestAnimationFrame(() => app.querySelector('.plan')?.scrollIntoView({ behavior: 'smooth', block: 'start' })); },
   depth: d => { ui.depth = Math.max(0, Math.min(M.depthLimit(m), Math.min(ui.depth, M.depthLimit(m)) + +d)); },
@@ -66,7 +62,7 @@ const click = {
   again: () => { const id = run.node, d = run.depth, trial = run.lost ? run.trial : null; click.home('again'); ui.node = id; ui.depth = Math.min(d, M.depthLimit(m)); ui.trial = trial; if (M.reachable(m, m.sector.nodes[id])) click.land(); },
   land: () => { const n = m.sector.nodes[ui.node]; if (!n || !M.reachable(m, n)) return; run = M.launch(m, ui.node, { species: ui.species, cargo: ui.cargo, depth: Math.min(ui.depth, M.depthLimit(m)), trial: M.systems(M.levelOf(m).lv).includes('trials') ? ui.trial : null }); fc = null; ui.charter = n.charter || 'industry'; scrollTo(0, 0); save(); },
   cancel: () => { if (run?.phase === 'plan') { M.cancel(m, run); run = null; scrollTo(0, 0); save(); } },
-  start: () => { if (run?.phase !== 'plan' || !E.ready(run)) return; M.keepPlan(m, run); m.seenLv = M.levelOf(m).lv; E.ACT.start(run); run.speed = Math.min(m.speed || 1, [1, 1.5, 2][m.ark.clock || 0]); scrollTo(0, 0); save(); },
+  start: () => { if (run?.phase !== 'plan' || !E.ready(run)) return; M.keepPlan(m, run); m.seenLv = M.levelOf(m).lv; E.ACT.start(run); run.speed = 1; acc = 0; scrollTo(0, 0); save(); },
   charter: k => { ui.charter = k; }, ark: id => M.buyArk(m, id), garden: id => M.buyGarden(m, id), mastery: b => M.buyMastery(m, b), shard: id => M.buyShard(m, id),
   jump: () => { if (!ui.jumpAsk) { ui.jumpAsk = true; return; } ui.jumpAsk = false; M.jump(m); ui.node = null; ui.depth = M.depthLimit(m); save(); },
   leave: () => { if (!ui.leaveAsk) { ui.leaveAsk = true; return; } ui.menu = ui.leaveAsk = false; E.ACT.leave(run); },
@@ -83,7 +79,7 @@ function act(str) {
 }
 app.addEventListener('click', e => { const b = e.target.closest('[data-a]'); if (!b || b.getAttribute('aria-disabled') === 'true') return; act(b.dataset.a); render(); });
 app.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('g[data-a]')) { e.preventDefault(); act(e.target.dataset.a); render(); } });
-addEventListener('keydown', e => { if (e.target.matches?.('textarea,input')) return; if (e.key === 'Escape' && ui.menu) { ui.menu = false; render(); } if (run?.phase !== 'run' || run.won || run.lost || e.ctrlKey || e.metaKey || e.altKey) return; if (e.key === 'p' || (e.key === ' ' && !e.target.closest?.('button,summary'))) { e.preventDefault(); run.speed = run.speed ? 0 : m.speed || 1; render(); } const c = Object.keys(COMMANDS)[+e.key - 1]; if (c) { act('command:' + c); render(); } });
+addEventListener('keydown', e => { if (e.target.matches?.('textarea,input')) return; if (e.key === 'Escape' && ui.menu) { ui.menu = false; render(); } if (run?.phase !== 'run' || run.won || run.lost || e.ctrlKey || e.metaKey || e.altKey) return; if (e.key === 'p' || (e.key === ' ' && !e.target.closest?.('button,summary'))) { e.preventDefault(); run.speed = run.speed ? 0 : 1; render(); } const c = Object.keys(COMMANDS)[+e.key - 1]; if (c) { act('command:' + c); render(); } });
 
 // ---------- time
 let last = performance.now(), acc = 0;
@@ -91,14 +87,14 @@ function step() {
   const now = performance.now(), dt = Math.min(120, (now - last) / 1000); last = now; M.earn(m, dt / 60);
   // a run is short, so it waits while nobody is looking
   if (run?.phase === 'run' && !run.won && !run.lost && run.speed && !ui.menu && !document.hidden) {
-    acc = Math.min(2, acc + dt * run.speed); while (acc >= E.TICK && !run.won && !run.lost) { E.tick(run); acc -= E.TICK; }
+    acc = Math.min(1, acc + dt); while (acc >= E.TICK && !run.won && !run.lost) { E.tick(run); acc -= E.TICK; }
     if (run.won || run.lost) { ui.menu = false; scrollTo(0, 0); save(); }
   }
   if (!document.hidden) render();
   if (Date.now() - lastSave > 10000) save();
 }
 function frame(now) { const cv = document.getElementById('scene'); if (cv && run && !document.hidden) drawScene(cv, run, now); }
-start(); render(); setInterval(step, 125); setInterval(() => requestAnimationFrame(frame), 50);
+start(); render(); setInterval(step, 100); setInterval(() => requestAnimationFrame(frame), 50);
 addEventListener('pagehide', save); document.addEventListener('visibilitychange', () => { if (document.hidden) save(); });
 // for the curious, and for tests
 globalThis.game = { get m() { return m; }, get run() { return run; }, act, render, save };
